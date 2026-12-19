@@ -229,7 +229,7 @@ class Orchestrator:
         perms = self.permissions.get(agent_id)
         from ..security.permissions import Permission
 
-        if not (perms.has(Permission.FILE_READ) or perms.has(Permission.TERMINAL_EXECUTE) or perms.has(Permission.MCP_TOOL) or perms.has(Permission.FILE_WRITE)):
+        if not (perms.has(Permission.FILE_READ) or perms.has(Permission.TERMINAL_EXECUTE) or perms.has(Permission.MCP_TOOL) or perms.has(Permission.FILE_WRITE) or perms.has(Permission.NETWORK)):
             self._repo().audit("permission.denied", project_id=task.project_id, details={"task_id": task_id, "agent_id": agent_id, "reason": "no execution permission"})
             raise CapabilityError("agent lacks execution permission")
         task.assigned_agent_id = agent_id
