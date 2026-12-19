@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import os
+import re
 import shutil
 import sys
 
@@ -38,9 +39,19 @@ PROMPT_TESTS = (
     "exactly 3 pytest tests for slugify from slugify.py: basic, "
     "special characters, and empty/None. Write only that file."
 )
+# Required verdict format: "VERDICT: APPROVE" or "VERDICT: REJECT: <reason>"
+PROMPT_REVIEW = (
+    "Read the files slugify.py and tests/test_slugify.py in the current directory. "
+    "Review whether slugify matches the tests and requirements: lowercases, "
+    "replaces non-alphanumeric runs with a single hyphen, strips leading/trailing "
+    "hyphens, handles None and empty string. "
+    "Output exactly one line and nothing else: 'VERDICT: APPROVE' if correct, "
+    "or 'VERDICT: REJECT: reason' if not. Do not write or modify files."
+)
 
 CMD_IMPL = f"{CODEX} exec --skip-git-repo-check --sandbox danger-full-access {PROMPT_IMPL!r}"
 CMD_TESTS = f"{CODEX} exec --skip-git-repo-check --sandbox danger-full-access {PROMPT_TESTS!r}"
+CMD_REVIEW = f"{CODEX} exec --skip-git-repo-check --sandbox danger-full-access {PROMPT_REVIEW!r}"
 
 
 def sha256_file(p):
@@ -49,6 +60,25 @@ def sha256_file(p):
         for chunk in iter(lambda: f.read(65536), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+def parse_verdict(output):
+    if isinstance(output, dict):
+        text = (output.get("stdout") or "") + "\n" + (output.get("stderr") or "")
+    else:
+        text = str(output)
+    for line in text.splitlines():
+        s = line.strip()
+        if s.lower().startswith("verdict:"):
+            rest = s[len("verdict:"):].strip()
+            if rest.upper() == "APPROVE":
+                return "approved", ""
+            if rest.upper().startswith("REJECT"):
+                reason = rest[6:].strip()
+                if reason.startswith(":"):
+                    reason = reason[1:].strip()
+                return "rejected", reason
+    return None, ""
 
 
 def main():
@@ -89,15 +119,26 @@ def main():
     )
     orch.register_agent(agent_b, priority=10, permissions={Permission.TERMINAL_EXECUTE, Permission.FILE_WRITE})
 
+    agent_c = ShellAgentAdapter(
+        "agent_c",
+        command_template=CMD_REVIEW,
+        sandboxed=False,
+        working_dir=WORK,
+        allowed_executables={CODEX},
+        env_allowlist=ENV_ALLOWLIST,
+        timeout=300,
+    )
+    orch.register_agent(agent_c, priority=10, permissions={Permission.TERMINAL_EXECUTE, Permission.FILE_READ})
+
     project = orch.create_project("slugify-ai", "Write slugify with tests via AI CLI")
     print(f"project: {project.id}")
 
-    t1 = orch.create_task(project.id, TaskSpec(title="Implement slugify", description=PROMPT_IMPL, required_capabilities={"code_generation"}, review_required=True))
+    t1 = orch.create_task(project.id, TaskSpec(title="Implement slugify", description=PROMPT_IMPL, required_capabilities={"code_generation"}, review_required=True, metadata={"review_mode": "independent"}))
     orch.assign_task(t1.id, "agent_a")
     t2 = orch.create_task(project.id, TaskSpec(title="Write tests", description=PROMPT_TESTS, required_capabilities={"code_generation"}, dependencies=[t1.id], review_required=False))
     orch.assign_task(t2.id, "agent_b")
-    t3 = orch.create_task(project.id, TaskSpec(title="Review", description="Review slugify", required_capabilities={"code_generation"}, dependencies=[t2.id], review_required=False))
-    orch.assign_task(t3.id, "agent_b")
+    t3 = orch.create_task(project.id, TaskSpec(title="Review", description=PROMPT_REVIEW, required_capabilities={"code_generation"}, dependencies=[t2.id], review_required=False))
+    orch.assign_task(t3.id, "agent_c")
 
     # before hash
     impl_path = os.path.join(WORK, "slugify.py")
@@ -130,25 +171,44 @@ def main():
 
     ex3 = asyncio.run(orch.run_task(t3.id))
     print(f"review: {ex3.status.value}")
-    print("--- raw agent B (review) output ---")
+    print(f"review error: {ex3.error}")
+    print("--- raw agent C (review) output ---")
     print(ex3.output)
     print("--- end raw review output ---")
+
+    v_status, v_reason = parse_verdict(ex3.output)
+    print(f"parsed verdict: {v_status} {v_reason}".strip())
 
     if before_hash != after_hash:
         print("PROOF: file changed (hash differs) -> code came from agent")
     else:
         print("WARNING: file hash unchanged")
 
-    orch.submit_review(t1.id, "agent_b", "approved")
-    v = orch.verify_project(project.id)
-    print(f"verify_project: {v}")
+    reviewer = "agent_c"
+    author = "agent_a"
+    assert reviewer != author, "reviewer must not be author"
 
+    raw_review = ex3.output
+    if isinstance(raw_review, dict):
+        raw_review = (raw_review.get("stdout") or "") + "\n" + (raw_review.get("stderr") or "")
+
+    if v_status == "approved":
+        orch.submit_review(t1.id, reviewer, "approved", comments=str(raw_review or ""))
+    else:
+        orch.submit_review(t1.id, reviewer, "rejected", comments=str(v_reason or raw_review or ""))
+
+    # pytest
     import subprocess
     r = subprocess.run([sys.executable, "-m", "pytest", "-q"], cwd=WORK, capture_output=True, text=True)
     print(r.stdout)
     if r.stderr:
         print(r.stderr)
     print(f"pytest returncode: {r.returncode}")
+
+    orch.record_test_result(project.id, "pytest", passed=(r.returncode == 0), output=(r.stdout or "") + (r.stderr or ""), task_id=t2.id)
+
+    v = orch.verify_project(project.id)
+    print(f"verify_project: {v}")
 
     # restart recover
     cfg2 = OrchestratorConfig(database_url=db_url)
@@ -158,7 +218,9 @@ def main():
     for t in tasks2:
         print(f"  {t.id}: {t.status.value}")
 
-    return 0 if (ex1.status.value == "succeeded" and ex2.status.value == "succeeded" and r.returncode == 0) else 1
+    ok = (ex1.status.value == "succeeded" and ex2.status.value == "succeeded" and ex3.status.value == "succeeded"
+          and v_status == "approved" and r.returncode == 0 and v.get("status") == "complete")
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":
