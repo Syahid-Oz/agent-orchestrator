@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Set
 
 from ..adapters.base import AgentAdapter
@@ -142,7 +142,7 @@ class Orchestrator:
         for k, v in kwargs.items():
             if hasattr(task, k):
                 setattr(task, k, v)
-        task.updated_at = datetime.utcnow()
+        task.updated_at = datetime.now(timezone.utc)
         repo.update_task(task)
         return task
 
@@ -229,7 +229,7 @@ class Orchestrator:
             raise CapabilityError("agent lacks execution permission")
         task.assigned_agent_id = agent_id
         task.status = TaskStatus.ASSIGNED
-        task.updated_at = datetime.utcnow()
+        task.updated_at = datetime.now(timezone.utc)
         repo.update_task(task)
         repo.create_assignment(task_id, agent_id)
         repo.audit("task.assigned", project_id=task.project_id, details={"task_id": task_id, "agent_id": agent_id})
@@ -275,7 +275,7 @@ class Orchestrator:
         # cancellation check
         if self.cancellations.is_cancelled(task_id):
             task.status = TaskStatus.CANCELLED
-            task.updated_at = datetime.utcnow()
+            task.updated_at = datetime.now(timezone.utc)
             repo.update_task(task)
             raise ExecutionError("task cancelled")
 
@@ -308,14 +308,14 @@ class Orchestrator:
             # cancellation check each attempt
             if self.cancellations.is_cancelled(task_id):
                 task.status = TaskStatus.CANCELLED
-                task.updated_at = datetime.utcnow()
+                task.updated_at = datetime.now(timezone.utc)
                 repo.update_task(task)
                 raise ExecutionError("task cancelled")
 
             task.attempts += 1
             task.status = TaskStatus.RUNNING
-            task.started_at = task.started_at or datetime.utcnow()
-            task.updated_at = datetime.utcnow()
+            task.started_at = task.started_at or datetime.now(timezone.utc)
+            task.updated_at = datetime.now(timezone.utc)
             repo.update_task(task)
 
             ex = ExecutionRecord(
@@ -323,7 +323,7 @@ class Orchestrator:
                 task_id=task_id,
                 agent_id=agent_id,
                 status=ExecutionStatus.RUNNING,
-                started_at=datetime.utcnow(),
+                started_at=datetime.now(timezone.utc),
                 attempt=task.attempts,
             )
             repo.create_execution(ex)
@@ -346,7 +346,7 @@ class Orchestrator:
                 ex.status = ExecutionStatus.FAILED
                 ex.error = str(e)
 
-            ex.completed_at = datetime.utcnow()
+            ex.completed_at = datetime.now(timezone.utc)
             repo.update_execution(ex)
             final_ex = ex
 
@@ -356,14 +356,14 @@ class Orchestrator:
                 task.status = TaskStatus.IN_REVIEW if task.review_required else TaskStatus.COMPLETED
                 task.result = ex.output
                 if not task.review_required:
-                    task.completed_at = datetime.utcnow()
-                task.updated_at = datetime.utcnow()
+                    task.completed_at = datetime.now(timezone.utc)
+                task.updated_at = datetime.now(timezone.utc)
                 repo.update_task(task)
                 break
             else:
                 task.status = TaskStatus.FAILED
                 task.error = ex.error
-                task.updated_at = datetime.utcnow()
+                task.updated_at = datetime.now(timezone.utc)
                 repo.update_task(task)
                 # backoff before retry
                 if task.attempts < max_attempts:
@@ -487,16 +487,16 @@ class Orchestrator:
             if not policy.can_approve(reviewer_agent_id, author_id):
                 # reject self-approval
                 task.status = TaskStatus.REJECTED
-                task.updated_at = datetime.utcnow()
+                task.updated_at = datetime.now(timezone.utc)
                 self._repo().update_task(task)
                 self._repo().audit("review.self_approval_blocked", project_id=task.project_id, details={"task_id": task_id, "reviewer": reviewer_agent_id})
                 return r
             task.status = TaskStatus.COMPLETED
-            task.completed_at = datetime.utcnow()
+            task.completed_at = datetime.now(timezone.utc)
         elif verdict in ("rejected", "needs_changes"):
             task.status = TaskStatus.REJECTED
         # if mandatory/independent review required and not approved, keep in_review? already rejected
-        task.updated_at = datetime.utcnow()
+        task.updated_at = datetime.now(timezone.utc)
         self._repo().update_task(task)
         self._repo().audit("task.reviewed", project_id=task.project_id, details={"task_id": task_id, "verdict": verdict})
         return r
@@ -561,7 +561,7 @@ class Orchestrator:
                 if t.status in (TaskStatus.RUNNING, TaskStatus.ASSIGNED):
                     # reset to pending if not completed
                     t.status = TaskStatus.PENDING
-                    t.updated_at = datetime.utcnow()
+                    t.updated_at = datetime.now(timezone.utc)
                     repo.update_task(t)
                     recovered.append(t.id)
                     repo.audit("task.recovered", project_id=project.id, details={"task_id": t.id})

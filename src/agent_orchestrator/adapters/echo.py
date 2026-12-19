@@ -36,7 +36,7 @@ class EchoAgentAdapter(AgentAdapter):
     async def execute(self, task, context=None):
         ex = self._make_execution(task, self.agent_id, attempt=task.attempts + 1 if hasattr(task, "attempts") else 1)
         ex.status = ExecutionStatus.RUNNING
-        ex.started_at = __import__("datetime").datetime.utcnow()
+        ex.started_at = __import__("datetime").datetime.now(__import__("datetime").timezone.utc)
         self._executions[ex.id] = {"status": ex.status, "task": task}
         await asyncio.sleep(self.delay)
         if self.should_fail:
@@ -48,7 +48,7 @@ class EchoAgentAdapter(AgentAdapter):
                 ex.output = self.output_factory(task)
             else:
                 ex.output = {"summary": f"Completed: {task.title}", "files_changed": []}
-        ex.completed_at = __import__("datetime").datetime.utcnow()
+        ex.completed_at = __import__("datetime").datetime.now(__import__("datetime").timezone.utc)
         self._executions[ex.id] = {"status": ex.status, "output": ex.output, "error": ex.error}
         return ex
 

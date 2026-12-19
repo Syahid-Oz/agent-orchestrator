@@ -67,7 +67,7 @@ class MCPAgentAdapter(AgentAdapter):
 
         ex = self._make_execution(task, self.agent_id)
         ex.status = ExecutionStatus.RUNNING
-        ex.started_at = datetime.datetime.utcnow()
+        ex.started_at = datetime.datetime.now(datetime.timezone.utc)
         try:
             result = await self._call_tool(self.tool_name, {"task_id": task.id, "title": task.title})
             ex.status = ExecutionStatus.SUCCEEDED
@@ -75,7 +75,7 @@ class MCPAgentAdapter(AgentAdapter):
         except Exception as e:
             ex.status = ExecutionStatus.FAILED
             ex.error = str(e)
-        ex.completed_at = datetime.datetime.utcnow()
+        ex.completed_at = datetime.datetime.now(datetime.timezone.utc)
         self._executions[ex.id] = {"status": ex.status, "output": ex.output, "error": ex.error}
         return ex
 

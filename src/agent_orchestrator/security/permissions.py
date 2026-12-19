@@ -70,5 +70,25 @@ class PermissionRegistry:
             self._perms[agent_id] = AgentPermissions(agent_id=agent_id)
         return self._perms[agent_id]
 
+    def ensure_loaded(self, agent_id: str, repo) -> None:
+        if agent_id in self._perms:
+            return
+        try:
+            info = repo.get_agent(agent_id)
+        except Exception:
+            info = None
+        if info is None:
+            self._perms[agent_id] = AgentPermissions(agent_id=agent_id)
+            return
+        from ..security.permissions import Permission
+
+        perm_objs = set()
+        for p in getattr(info, "permissions", set()) or set():
+            try:
+                perm_objs.add(Permission(p))
+            except Exception:
+                pass
+        self.grant(agent_id, perm_objs, allowed_paths=getattr(info, "allowed_paths", set()) or set(), allowed_commands=getattr(info, "allowed_commands", set()) or set())
+
     def revoke(self, agent_id: str) -> None:
         self._perms.pop(agent_id, None)

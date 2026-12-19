@@ -43,7 +43,7 @@ class ShellAgentAdapter(AgentAdapter):
     async def execute(self, task, context=None):
         ex = self._make_execution(task, self.agent_id)
         ex.status = ExecutionStatus.RUNNING
-        ex.started_at = datetime.datetime.utcnow()
+        ex.started_at = datetime.datetime.now(datetime.timezone.utc)
         cmd_str = self.command_template.format(title=task.title, description=task.description, task_id=task.id)
         try:
             argv = parse_command_string(cmd_str)
@@ -69,7 +69,7 @@ class ShellAgentAdapter(AgentAdapter):
         except Exception as e:  # noqa
             ex.status = ExecutionStatus.FAILED
             ex.error = str(e)
-        ex.completed_at = datetime.datetime.utcnow()
+        ex.completed_at = datetime.datetime.now(datetime.timezone.utc)
         self._executions[ex.id] = {"status": ex.status, "output": ex.output, "error": ex.error}
         return ex
 

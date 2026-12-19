@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy import (
@@ -17,7 +17,18 @@ from sqlalchemy import (
     inspect,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
+from sqlalchemy.types import TypeDecorator
 
+
+class UTCDatetime(TypeDecorator):
+    impl = DateTime
+    cache_ok = True
+    def process_result_value(self, value, dialect):
+        if value is None:
+            return None
+        if getattr(value, "tzinfo", None) is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value
 
 class Base(DeclarativeBase):
     pass
@@ -32,8 +43,8 @@ class ProjectORM(Base):
     status: Mapped[str] = mapped_column(String(32), default="active")
     config_json: Mapped[Optional[str]] = mapped_column(Text, default=None)
     metadata_json: Mapped[Optional[str]] = mapped_column(Text, default=None)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
-    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(UTCDatetime, default=lambda: datetime.now(timezone.utc))
+    updated_at: Mapped[datetime] = mapped_column(UTCDatetime, default=lambda: datetime.now(timezone.utc))
 
 
 class TaskORM(Base):
@@ -55,10 +66,10 @@ class TaskORM(Base):
     timeout_seconds: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     review_required: Mapped[bool] = mapped_column(Boolean, default=True)
     metadata_json: Mapped[Optional[str]] = mapped_column(Text, default=None)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
-    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
-    started_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
-    completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDatetime, default=lambda: datetime.now(timezone.utc))
+    updated_at: Mapped[datetime] = mapped_column(UTCDatetime, default=lambda: datetime.now(timezone.utc))
+    started_at: Mapped[Optional[datetime]] = mapped_column(UTCDatetime, nullable=True)
+    completed_at: Mapped[Optional[datetime]] = mapped_column(UTCDatetime, nullable=True)
 
 
 class AgentORM(Base):
@@ -83,8 +94,8 @@ class AssignmentORM(Base):
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     task_id: Mapped[str] = mapped_column(String(64), ForeignKey("tasks.id"))
     agent_id: Mapped[str] = mapped_column(String(64), ForeignKey("agents.id"))
-    assigned_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
-    unassigned_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    assigned_at: Mapped[datetime] = mapped_column(UTCDatetime, default=lambda: datetime.now(timezone.utc))
+    unassigned_at: Mapped[Optional[datetime]] = mapped_column(UTCDatetime, nullable=True)
 
 
 class ExecutionORM(Base):
@@ -93,8 +104,8 @@ class ExecutionORM(Base):
     task_id: Mapped[str] = mapped_column(String(64), ForeignKey("tasks.id"))
     agent_id: Mapped[str] = mapped_column(String(64), ForeignKey("agents.id"))
     status: Mapped[str] = mapped_column(String(32), default="queued")
-    started_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
-    completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    started_at: Mapped[Optional[datetime]] = mapped_column(UTCDatetime, nullable=True)
+    completed_at: Mapped[Optional[datetime]] = mapped_column(UTCDatetime, nullable=True)
     output_json: Mapped[Optional[str]] = mapped_column(Text, default=None)
     error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     usage_json: Mapped[Optional[str]] = mapped_column(Text, default=None)
@@ -111,7 +122,7 @@ class MessageORM(Base):
     task_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     type: Mapped[str] = mapped_column(String(32), default="notification")
     content_json: Mapped[Optional[str]] = mapped_column(Text, default=None)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(UTCDatetime, default=lambda: datetime.now(timezone.utc))
     read: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
@@ -123,7 +134,7 @@ class ReviewORM(Base):
     verdict: Mapped[str] = mapped_column(String(32))
     comments: Mapped[str] = mapped_column(Text, default="")
     issues_json: Mapped[Optional[str]] = mapped_column(Text, default=None)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(UTCDatetime, default=lambda: datetime.now(timezone.utc))
 
 
 class TestResultORM(Base):
@@ -135,7 +146,7 @@ class TestResultORM(Base):
     passed: Mapped[bool] = mapped_column(Boolean)
     output: Mapped[str] = mapped_column(Text, default="")
     duration_seconds: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(UTCDatetime, default=lambda: datetime.now(timezone.utc))
 
 
 class CheckpointORM(Base):
@@ -145,7 +156,7 @@ class CheckpointORM(Base):
     task_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     type: Mapped[str] = mapped_column(String(32), default="auto")
     state_json: Mapped[Optional[str]] = mapped_column(Text, default=None)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(UTCDatetime, default=lambda: datetime.now(timezone.utc))
 
 
 class DecisionORM(Base):
@@ -155,7 +166,7 @@ class DecisionORM(Base):
     title: Mapped[str] = mapped_column(String(512))
     description: Mapped[str] = mapped_column(Text, default="")
     made_by: Mapped[str] = mapped_column(String(128), default="orchestrator")
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(UTCDatetime, default=lambda: datetime.now(timezone.utc))
 
 
 class GitCommitORM(Base):
@@ -166,7 +177,7 @@ class GitCommitORM(Base):
     commit_hash: Mapped[str] = mapped_column(String(64))
     message: Mapped[str] = mapped_column(Text, default="")
     author: Mapped[str] = mapped_column(String(256), default="")
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(UTCDatetime, default=lambda: datetime.now(timezone.utc))
 
 
 class AuditLogORM(Base):
@@ -176,7 +187,7 @@ class AuditLogORM(Base):
     actor: Mapped[str] = mapped_column(String(128), default="system")
     action: Mapped[str] = mapped_column(String(256))
     details_json: Mapped[Optional[str]] = mapped_column(Text, default=None)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(UTCDatetime, default=lambda: datetime.now(timezone.utc))
 
 
 def make_engine(url: str, echo: bool = False):

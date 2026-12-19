@@ -37,7 +37,9 @@ def _mcp_auth(auth_token: str = "", tool_name: str = "") -> None:
     if not tokens:
         return
     agent_id = _MCP_AUTH.authenticate(auth_token or None)
-    perms = get_orchestrator().permissions
+    orch = get_orchestrator()
+    orch.permissions.ensure_loaded(agent_id, orch._repo())
+    perms = orch.permissions
     _MCP_AUTH.authorize_tool(agent_id, tool_name, perms)
     get_orchestrator()._repo().audit("mcp.tool_call", actor=agent_id, details={"tool": tool_name})
 
@@ -147,8 +149,8 @@ def submit_result(task_id: str, agent_id: str, result: dict, auth_token: str = "
     t.result = result
     t.status = TaskStatus.IN_REVIEW if t.review_required else TaskStatus.COMPLETED
     if not t.review_required:
-        t.completed_at = __import__("datetime").datetime.utcnow()
-    t.updated_at = __import__("datetime").datetime.utcnow()
+        t.completed_at = __import__("datetime").datetime.now(__import__("datetime").timezone.utc)
+    t.updated_at = __import__("datetime").datetime.now(__import__("datetime").timezone.utc)
     orch._repo().update_task(t)
     orch._repo().audit("task.result_submitted", project_id=t.project_id, details={"task_id": task_id, "agent_id": agent_id})
     return t.model_dump()
@@ -227,6 +229,9 @@ def verify_completion(project_id: str, auth_token: str = "") -> dict:
 
 
 def main():
+    transport = os.environ.get("ORCH_MCP_TRANSPORT", "stdio")
+    if transport != "stdio" and not os.environ.get("ORCH_MCP_TOKENS"):
+        raise SystemExit("MCP server refuses to start: non-stdio transport requires ORCH_MCP_TOKENS")
     mcp.run()
 
 

@@ -155,3 +155,52 @@ def test_review_policy_self_approval():
 def test_review_policy_none():
     pol = ReviewPolicy(mode=ReviewMode.NONE)
     assert not pol.requires_review()
+
+
+def test_traversal_explicit_segments_blocked():
+    d = tempfile.mkdtemp()
+    os.makedirs(os.path.join(d, "a"))
+    os.makedirs(os.path.join(d, "b"))
+    open(os.path.join(d, "b", "f.txt"), "w").write("hi")
+    # resolves inside base but contains explicit .. segment
+    try:
+        safe_resolve(d, "a/../b/f.txt")
+        assert False
+    except FileAccessError:
+        pass
+
+
+def test_cwd_restriction():
+    d = tempfile.mkdtemp()
+    try:
+        safe_run(["python", "-c", "print('hi')"], cwd=os.path.join(d, "nope"), allowed_executables={"python"}, timeout=5)
+        assert False
+    except ShellSecurityError:
+        pass
+
+
+def test_env_filtering():
+    d = tempfile.mkdtemp()
+    script = os.path.join(d, "env.py")
+    with open(script, "w") as f:
+        f.write("import os\nprint(os.environ.get('SECRET_X'))\n")
+    os.environ["SECRET_X"] = "leaked"
+    res = safe_run(["python", script.replace(os.sep, "/")], cwd=d, allowed_executables={"python"}, timeout=10, env_allowlist={"PATH"})
+    assert "leaked" not in (res["stdout"] or "")
+    assert "None" in (res["stdout"] or "")
+
+
+def test_metachar_guard_isolated():
+    try:
+        validate_command(["python", "-c", "print(1); import os"], allowed_executables={"python"})
+        assert False
+    except ShellSecurityError:
+        pass
+
+
+def test_executable_allowlist_isolated():
+    try:
+        validate_command(["rm", "-rf", "/"], allowed_executables={"python"})
+        assert False
+    except ShellSecurityError:
+        pass

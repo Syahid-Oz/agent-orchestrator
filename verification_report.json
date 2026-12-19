@@ -3,7 +3,7 @@
     {
       "name": "create_project",
       "ok": true,
-      "detail": "proj_bc6f78efdba5"
+      "detail": "proj_3c9efb796755"
     },
     {
       "name": "register_two_agents",
@@ -13,12 +13,12 @@
     {
       "name": "capability_discovery",
       "ok": true,
-      "detail": "cli={'testing', 'code_generation'} mcp={'documentation', 'code_review'}"
+      "detail": "cli={'code_generation', 'testing'} mcp={'documentation', 'code_review'}"
     },
     {
       "name": "create_dependent_tasks",
       "ok": true,
-      "detail": "task_f3ca0aed9baa,task_e53702b83a01->task_4e27360433c0"
+      "detail": "task_b173649e4b75,task_fb437a40f018->task_79c34c00407d"
     },
     {
       "name": "auto_assign",
@@ -49,7 +49,7 @@
       "name": "verification",
       "ok": true,
       "detail": {
-        "project_id": "proj_bc6f78efdba5",
+        "project_id": "proj_3c9efb796755",
         "status": "incomplete",
         "issues": [
           "2 tasks not completed"
@@ -83,12 +83,12 @@
     {
       "name": "interrupted_recovery",
       "ok": true,
-      "detail": "recovered=['task_fcfa656bc74c']"
+      "detail": "recovered=['task_dea4aa147968']"
     },
     {
       "name": "duplicate_execution_protection",
       "ok": true,
-      "detail": "r1=id='exec_3a345082f83a' task_id='task_5dfafa1bca52' agent_id='dup_agent' status=<ExecutionStatus.SUCCEEDED: 'succeeded'> started_at=datetime.datetime(2026, 12, 19, 15, 27, 35, 104672) completed_at=datetime.datetime(2026, 12, 19, 15, 27, 36, 191380) output={'stdout': 'x\\n', 'stderr': '', 'returncode': 0} error=None usage={} cost=None attempt=1 r2=task task_5dfafa1bca52 already running"
+      "detail": "r1=id='exec_9b5f9011b17e' task_id='task_0e09bdb51116' agent_id='dup_agent' status=<ExecutionStatus.SUCCEEDED: 'succeeded'> started_at=datetime.datetime(2026, 12, 19, 15, 36, 27, 79837, tzinfo=datetime.timezone.utc) completed_at=datetime.datetime(2026, 12, 19, 15, 36, 28, 176789, tzinfo=datetime.timezone.utc) output={'stdout': 'x\\n', 'stderr': '', 'returncode': 0} error=None usage={} cost=None attempt=1 r2=task task_0e09bdb51116 already running"
     },
     {
       "name": "agent_reassignment",
@@ -113,7 +113,7 @@
     {
       "name": "mcp_tool_execute",
       "ok": true,
-      "detail": "meta=None content=[TextContent(type='text', text='{\\n  \"id\": \"proj_b8fde5cb2f62\",\\n  \"name\": \"MCPProj\",\\n  \"objective\": \"mcp test\",\\n  \"description\": \"\",\\n  \"status\": \"active\",\\n  \"config\": {},\\n  \"me"
+      "detail": "meta=None content=[TextContent(type='text', text='{\\n  \"id\": \"proj_50983a65dada\",\\n  \"name\": \"MCPProj\",\\n  \"objective\": \"mcp test\",\\n  \"description\": \"\",\\n  \"status\": \"active\",\\n  \"config\": {},\\n  \"me"
     },
     {
       "name": "mcp_error_handling",

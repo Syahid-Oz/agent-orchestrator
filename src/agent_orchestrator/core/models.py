@@ -1,7 +1,7 @@
 """Pydantic domain models."""
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Set
 
 from pydantic import BaseModel, Field
@@ -63,8 +63,8 @@ class Task(BaseModel):
     timeout_seconds: Optional[int] = None
     review_required: bool = True
     metadata: Dict[str, Any] = Field(default_factory=dict)
-    created_at: datetime = Field(default_factory=datetime.utcnow)
-    updated_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     started_at: Optional[datetime] = None
     completed_at: Optional[datetime] = None
 
@@ -77,8 +77,8 @@ class Project(BaseModel):
     status: str = "active"
     config: Dict[str, Any] = Field(default_factory=dict)
     metadata: Dict[str, Any] = Field(default_factory=dict)
-    created_at: datetime = Field(default_factory=datetime.utcnow)
-    updated_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
 class ExecutionRecord(BaseModel):
@@ -103,7 +103,7 @@ class Message(BaseModel):
     task_id: Optional[str] = None
     type: MessageType = MessageType.NOTIFICATION
     content: Dict[str, Any] = Field(default_factory=dict)
-    created_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     read: bool = False
 
 
@@ -114,7 +114,7 @@ class Review(BaseModel):
     verdict: ReviewVerdict
     comments: str = ""
     issues: List[str] = Field(default_factory=list)
-    created_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
 class TestResult(BaseModel):
@@ -125,7 +125,7 @@ class TestResult(BaseModel):
     passed: bool
     output: str = ""
     duration_seconds: Optional[float] = None
-    created_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
 class Checkpoint(BaseModel):
@@ -134,7 +134,7 @@ class Checkpoint(BaseModel):
     task_id: Optional[str] = None
     type: CheckpointType = CheckpointType.AUTO
     state: Dict[str, Any] = Field(default_factory=dict)
-    created_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
 class Decision(BaseModel):
@@ -143,7 +143,7 @@ class Decision(BaseModel):
     title: str
     description: str = ""
     made_by: str = "orchestrator"
-    created_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
 class GitCommitRecord(BaseModel):
@@ -153,4 +153,4 @@ class GitCommitRecord(BaseModel):
     commit_hash: str
     message: str
     author: str = ""
-    created_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))

@@ -293,3 +293,298 @@ def test_migration_preserves_old_data():
     ag = s.get(AgentORM, "a1")
     assert ag is not None and ag.name == "OldAgent"
     s.close()
+
+
+def test_mcp_wrong_agent_rejected():
+    tmp = tempfile.mkdtemp()
+    db = os.path.join(tmp, "m.db")
+    url = f"sqlite:///{db}"
+    # pre-populate agent with permissions
+    orch = Orchestrator(config=OrchestratorConfig(database_url=url), database_url=url)
+    orch.register_agent(ShellAgentAdapter("agent1", command_template="echo ok", capabilities={"code_generation"}), priority=10, permissions={"mcp_tool", "file_write", "file_read"})
+    orch.register_agent(ShellAgentAdapter("agent2", command_template="echo ok", capabilities={"code_generation"}), priority=10, permissions={"mcp_tool"})  # no file_write
+    env = dict(os.environ)
+    env["ORCH_DATABASE_URL"] = url
+    env["ORCH_MCP_TOKENS"] = "token1:agent1,token2:agent2"
+    import pathlib
+    ROOT = pathlib.Path(__file__).resolve().parents[1]
+    proc = subprocess.Popen([sys.executable, "-m", "agent_orchestrator.mcp.server"], cwd=str(ROOT), env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        from mcp import ClientSession, StdioServerParameters
+        from mcp.client.stdio import stdio_client
+        params = StdioServerParameters(command=sys.executable, args=["-m", "agent_orchestrator.mcp.server"], env=env)
+        async def run():
+            async with stdio_client(params) as (r, w):
+                async with ClientSession(r, w) as s:
+                    await s.initialize()
+                    # agent2 (no file_write) cannot create_project
+                    res = await s.call_tool("create_project", {"name": "X", "objective": "y", "auth_token": "token2"})
+                    assert getattr(res, "isError", False) is True
+                    # agent1 can
+                    res2 = await s.call_tool("create_project", {"name": "Y", "objective": "y", "auth_token": "token1"})
+                    assert getattr(res2, "isError", False) is False
+        asyncio.run(run())
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            proc.kill()
+
+
+def test_retries_persisted_across_restart():
+    tmp = tempfile.mkdtemp()
+    orch, url, db = _orch(tmp)
+    agent = ShellAgentAdapter("a", command_template="python -c \"import sys; sys.exit(1)\"", capabilities={"code_generation"})
+    orch.register_agent(agent, priority=10, permissions={"terminal_execute", "file_read"})
+    p = orch.create_project("P", "obj")
+    t = orch.create_task(p.id, TaskSpec(title="T", required_capabilities={"code_generation"}))
+    t.max_attempts = 2
+    orch._repo().update_task(t)
+    orch.assign_task(t.id, "a")
+    try:
+        asyncio.run(orch.run_task(t.id))
+    except Exception:
+        pass
+    assert orch.get_task(t.id).attempts == 2
+    orch2 = Orchestrator(config=OrchestratorConfig(database_url=url), database_url=url)
+    assert orch2.get_task(t.id).attempts == 2
+
+
+def test_worker_status_persisted_across_restart():
+    tmp = tempfile.mkdtemp()
+    orch, url, db = _orch(tmp)
+    agent = ShellAgentAdapter("a", command_template="echo ok", capabilities={"code_generation"})
+    orch.register_agent(agent, priority=10, permissions={"terminal_execute", "file_read"})
+    # set status busy
+    info = orch._repo().get_agent("a")
+    from agent_orchestrator.core.enums import AgentStatus
+    info.status = AgentStatus.BUSY
+    orch._repo().upsert_agent(info)
+    orch2 = Orchestrator(config=OrchestratorConfig(database_url=url), database_url=url)
+    assert orch2._repo().get_agent("a").status.value == "busy"
+
+
+def test_mcp_fail_closed():
+    tmp = tempfile.mkdtemp()
+    db = os.path.join(tmp, "m.db")
+    url = f"sqlite:///{db}"
+    env = dict(os.environ)
+    env["ORCH_DATABASE_URL"] = url
+    env["ORCH_MCP_TRANSPORT"] = "http"
+    # no tokens
+    import pathlib
+    ROOT = pathlib.Path(__file__).resolve().parents[1]
+    proc = subprocess.Popen([sys.executable, "-m", "agent_orchestrator.mcp.server"], cwd=str(ROOT), env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        out, err = proc.communicate(timeout=10)
+        assert proc.returncode != 0
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        assert False, "server did not exit"
+
+
+def test_token_not_in_logs_or_db():
+    tmp = tempfile.mkdtemp()
+    db = os.path.join(tmp, "m.db")
+    url = f"sqlite:///{db}"
+    env = dict(os.environ)
+    env["ORCH_DATABASE_URL"] = url
+    env["ORCH_MCP_TOKENS"] = "supersecrettoken:agent1"
+    # pre-populate agent
+    orch = Orchestrator(config=OrchestratorConfig(database_url=url), database_url=url)
+    orch.register_agent(ShellAgentAdapter("agent1", command_template="echo ok", capabilities={"code_generation"}), priority=10, permissions={"mcp_tool", "file_write", "file_read"})
+    import pathlib
+    ROOT = pathlib.Path(__file__).resolve().parents[1]
+    proc = subprocess.Popen([sys.executable, "-m", "agent_orchestrator.mcp.server"], cwd=str(ROOT), env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        from mcp import ClientSession, StdioServerParameters
+        from mcp.client.stdio import stdio_client
+        params = StdioServerParameters(command=sys.executable, args=["-m", "agent_orchestrator.mcp.server"], env=env)
+        async def run():
+            async with stdio_client(params) as (r, w):
+                async with ClientSession(r, w) as s:
+                    await s.initialize()
+                    # bad token
+                    res = await s.call_tool("create_project", {"name": "X", "objective": "y", "auth_token": "supersecrettoken"})
+                    # even good token returns something; capture stderr
+        asyncio.run(run())
+        out, err = proc.communicate(timeout=10)
+        combined = (out or b"").decode(errors="replace") + (err or b"").decode(errors="replace")
+        assert "supersecrettoken" not in combined
+        # grep DB
+        import sqlite3
+        conn = sqlite3.connect(db)
+        cur = conn.cursor()
+        for (tbl,) in cur.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall():
+            for row in cur.execute(f"SELECT * FROM {tbl}").fetchall():
+                assert "supersecrettoken" not in str(row)
+        conn.close()
+    finally:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+
+
+def test_assign_permission_denied_isolated():
+    tmp = tempfile.mkdtemp()
+    orch, url, db = _orch(tmp)
+    agent = ShellAgentAdapter("ro", command_template="echo ok", capabilities={"code_generation"})
+    orch.register_agent(agent, priority=10, permissions=set())  # no permissions
+    p = orch.create_project("P", "obj")
+    t = orch.create_task(p.id, TaskSpec(title="T", required_capabilities={"code_generation"}))
+    try:
+        orch.assign_task(t.id, "ro")
+        assert False
+    except Exception:
+        pass
+    audits = orch._repo().list_audit(p.id)
+    assert any(a["action"] == "permission.denied" for a in audits)
+
+
+def test_mcp_token_missing_isolated():
+    tmp = tempfile.mkdtemp()
+    db = os.path.join(tmp, "m.db")
+    url = f"sqlite:///{db}"
+    env = dict(os.environ)
+    env["ORCH_DATABASE_URL"] = url
+    env["ORCH_MCP_TOKENS"] = "goodtoken:agent1"
+    import pathlib
+    ROOT = pathlib.Path(__file__).resolve().parents[1]
+    # pre-populate agent with perms
+    orch = Orchestrator(config=OrchestratorConfig(database_url=url), database_url=url)
+    orch.register_agent(ShellAgentAdapter("agent1", command_template="echo ok", capabilities={"code_generation"}), priority=10, permissions={"mcp_tool", "file_write", "file_read"})
+    proc = subprocess.Popen([sys.executable, "-m", "agent_orchestrator.mcp.server"], cwd=str(ROOT), env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        from mcp import ClientSession, StdioServerParameters
+        from mcp.client.stdio import stdio_client
+        params = StdioServerParameters(command=sys.executable, args=["-m", "agent_orchestrator.mcp.server"], env=env)
+        async def run():
+            async with stdio_client(params) as (r, w):
+                async with ClientSession(r, w) as s:
+                    await s.initialize()
+                    res = await s.call_tool("create_project", {"name": "X", "objective": "y", "auth_token": ""})
+                    assert getattr(res, "isError", False) is True
+        asyncio.run(run())
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            proc.kill()
+
+
+def test_mcp_tool_permission_isolated():
+    tmp = tempfile.mkdtemp()
+    db = os.path.join(tmp, "m.db")
+    url = f"sqlite:///{db}"
+    env = dict(os.environ)
+    env["ORCH_DATABASE_URL"] = url
+    env["ORCH_MCP_TOKENS"] = "tok:agent1"
+    import pathlib
+    ROOT = pathlib.Path(__file__).resolve().parents[1]
+    orch = Orchestrator(config=OrchestratorConfig(database_url=url), database_url=url)
+    # agent has mcp_tool but NOT file_write
+    orch.register_agent(ShellAgentAdapter("agent1", command_template="echo ok", capabilities={"code_generation"}), priority=10, permissions={"mcp_tool", "file_read"})
+    proc = subprocess.Popen([sys.executable, "-m", "agent_orchestrator.mcp.server"], cwd=str(ROOT), env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        from mcp import ClientSession, StdioServerParameters
+        from mcp.client.stdio import stdio_client
+        params = StdioServerParameters(command=sys.executable, args=["-m", "agent_orchestrator.mcp.server"], env=env)
+        async def run():
+            async with stdio_client(params) as (r, w):
+                async with ClientSession(r, w) as s:
+                    await s.initialize()
+                    # create_project requires file_write -> rejected
+                    res = await s.call_tool("create_project", {"name": "X", "objective": "y", "auth_token": "tok"})
+                    assert getattr(res, "isError", False) is True
+        asyncio.run(run())
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            proc.kill()
+
+
+def test_datetime_tz_aware_roundtrip():
+    tmp = tempfile.mkdtemp()
+    orch, url, db = _orch(tmp)
+    p = orch.create_project("P", "obj")
+    got = orch.get_project(p.id)
+    assert got.created_at.tzinfo is not None
+
+
+def test_live_mcp_subprocess_tokens():
+    tmp = tempfile.mkdtemp()
+    db = os.path.join(tmp, "m.db")
+    url = f"sqlite:///{db}"
+    env = dict(os.environ)
+    env["ORCH_DATABASE_URL"] = url
+    env["ORCH_MCP_TOKENS"] = "goodtok:agent1,badtok:agent2"
+    import pathlib
+    ROOT = pathlib.Path(__file__).resolve().parents[1]
+    orch = Orchestrator(config=OrchestratorConfig(database_url=url), database_url=url)
+    # agent1 has mcp_tool + file_write; agent2 has only mcp_tool
+    orch.register_agent(ShellAgentAdapter("agent1", command_template="echo ok", capabilities={"code_generation"}), priority=10, permissions={"mcp_tool", "file_write", "file_read"})
+    orch.register_agent(ShellAgentAdapter("agent2", command_template="echo ok", capabilities={"code_generation"}), priority=10, permissions={"mcp_tool"})
+    proc = subprocess.Popen([sys.executable, "-m", "agent_orchestrator.mcp.server"], cwd=str(ROOT), env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        from mcp import ClientSession, StdioServerParameters
+        from mcp.client.stdio import stdio_client
+        params = StdioServerParameters(command=sys.executable, args=["-m", "agent_orchestrator.mcp.server"], env=env)
+        async def run():
+            async with stdio_client(params) as (r, w):
+                async with ClientSession(r, w) as s:
+                    await s.initialize()
+                    # bad token rejected
+                    res = await s.call_tool("create_project", {"name": "X", "objective": "y", "auth_token": "nope"})
+                    assert getattr(res, "isError", False) is True
+                    # good token works
+                    res2 = await s.call_tool("create_project", {"name": "Y", "objective": "y", "auth_token": "goodtok"})
+                    assert getattr(res2, "isError", False) is False
+                    # tool without permission rejected (agent2 lacks file_write)
+                    res3 = await s.call_tool("create_project", {"name": "Z", "objective": "y", "auth_token": "badtok"})
+                    assert getattr(res3, "isError", False) is True
+        asyncio.run(run())
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            proc.kill()
+
+
+def test_symlink_escape_junction():
+    import subprocess as _sp
+    tmp = tempfile.mkdtemp()
+    outside = os.path.join(tmp, "outside")
+    os.makedirs(outside)
+    open(os.path.join(outside, "secret.txt"), "w").write("secret")
+    base = os.path.join(tmp, "base")
+    os.makedirs(base)
+    link = os.path.join(base, "junc")
+    _sp.run(["cmd", "/c", "mklink", "/J", link, outside], capture_output=True, text=True)
+    from agent_orchestrator.security.file_guard import safe_resolve, FileAccessError
+    try:
+        safe_resolve(base, "junc/secret.txt")
+        assert False
+    except FileAccessError:
+        pass
+
+
+def test_run_permission_denied_isolated():
+    tmp = tempfile.mkdtemp()
+    orch, url, db = _orch(tmp)
+    agent = ShellAgentAdapter("sh", command_template="echo ok", capabilities={"code_generation"})
+    # grant mcp_tool only, not terminal_execute
+    orch.register_agent(agent, priority=10, permissions={"mcp_tool"})
+    p = orch.create_project("P", "obj")
+    t = orch.create_task(p.id, TaskSpec(title="T", required_capabilities={"code_generation"}))
+    orch.assign_task(t.id, "sh")
+    try:
+        asyncio.run(orch.run_task(t.id))
+        assert False
+    except Exception as e:
+        assert "permission" in str(e).lower() or "lacks" in str(e).lower()
