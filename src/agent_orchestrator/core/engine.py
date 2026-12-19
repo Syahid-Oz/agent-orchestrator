@@ -363,8 +363,11 @@ class Orchestrator:
             repo.update_execution(ex)
             final_ex = ex
 
-            # update task
+            # update task (ignore late results from a reassigned worker)
             task = repo.get_task(task_id)
+            if task.assigned_agent_id is not None and task.assigned_agent_id != agent_id:
+                repo.audit("task.late_result_ignored", project_id=task.project_id, details={"task_id": task_id, "agent_id": agent_id})
+                break
             if ex.status == ExecutionStatus.SUCCEEDED:
                 task.status = TaskStatus.IN_REVIEW if task.review_required else TaskStatus.COMPLETED
                 task.result = ex.output
@@ -620,10 +623,18 @@ class Orchestrator:
                     project_id=project.id,
                     details={"task_id": task.id, "worker": old_worker},
                 )
-                # mark any running/queued executions as failed so no duplicate execution
+                # cancel and mark any running/queued executions so no duplicate execution
                 for ex in repo.list_executions(task.id):
                     if ex.status in (ExecutionStatus.RUNNING, ExecutionStatus.QUEUED):
-                        ex.status = ExecutionStatus.FAILED
+                        adapter = self.registry.get_adapter(ex.agent_id)
+                        if adapter is not None:
+                            try:
+                                res = adapter.cancel(ex.id)
+                                if __import__("asyncio").iscoroutine(res):
+                                    __import__("asyncio").run(res)
+                            except Exception:
+                                pass
+                        ex.status = ExecutionStatus.CANCELLED
                         ex.error = "worker stale"
                         ex.completed_at = datetime.now(timezone.utc)
                         repo.update_execution(ex)
