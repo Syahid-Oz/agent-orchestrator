@@ -264,10 +264,19 @@ class Orchestrator:
         task = repo.get_task(task_id)
         if task is None:
             raise TaskNotFoundError(task_id)
+        # recover stale workers before execution
+        self.recover_stale_workers(task.project_id)
+        task = repo.get_task(task_id)
         if task.assigned_agent_id is None:
             self.assign_task(task_id)
             task = repo.get_task(task_id)
         agent_id = task.assigned_agent_id
+        # if assigned agent is stale, attempt reassignment
+        if self.heartbeats.is_stale(agent_id):
+            self.recover_stale_workers(task.project_id)
+            task = repo.get_task(task_id)
+            if task.assigned_agent_id is not None and task.assigned_agent_id != agent_id:
+                agent_id = task.assigned_agent_id
         adapter = self.registry.get_adapter(agent_id)
         if adapter is None:
             raise AgentNotFoundError(agent_id)
@@ -387,6 +396,7 @@ class Orchestrator:
 
     async def run_ready_tasks(self, project_id: str, max_concurrent: Optional[int] = None) -> List[ExecutionRecord]:
         mc = max_concurrent or self.config.max_concurrent_tasks
+        self.recover_stale_workers(project_id)
         repo = self._repo()
         tasks = repo.list_tasks(project_id)
         task_map = {t.id: t for t in tasks}
@@ -574,6 +584,123 @@ class Orchestrator:
     def stale_workers(self, seconds: Optional[int] = None) -> List[str]:
         # detect agents busy too long not implemented deeply; return []
         return []
+
+    def recover_stale_workers(self, project_id=None, now=None) -> List[str]:
+        """Detect stale workers and reassign their tasks to other eligible agents."""
+        if isinstance(project_id, (int, float)):
+            now = project_id
+            project_id = None
+        if now is None:
+            now = __import__("time").time()
+        stale = set(self.heartbeats.stale_workers(now))
+        if not stale:
+            return []
+
+        repo = self._repo()
+        projects = [repo.get_project(project_id)] if project_id else repo.list_projects()
+        projects = [p for p in projects if p is not None]
+        reassigned: List[str] = []
+        for project in projects:
+            for task in repo.list_tasks(project.id):
+                worker_id = task.assigned_agent_id
+                if worker_id is None:
+                    worker_id = repo.get_task_assignee(task.id)
+                if worker_id not in stale:
+                    continue
+                if task.status not in (TaskStatus.RUNNING, TaskStatus.ASSIGNED):
+                    continue
+                if task.status == TaskStatus.COMPLETED:
+                    continue
+                old_worker = worker_id
+                if task.assigned_agent_id is None:
+                    task.assigned_agent_id = worker_id
+                # audit stale detection
+                repo.audit(
+                    "worker.stale",
+                    project_id=project.id,
+                    details={"task_id": task.id, "worker": old_worker},
+                )
+                # mark any running/queued executions as failed so no duplicate execution
+                for ex in repo.list_executions(task.id):
+                    if ex.status in (ExecutionStatus.RUNNING, ExecutionStatus.QUEUED):
+                        ex.status = ExecutionStatus.FAILED
+                        ex.error = "worker stale"
+                        ex.completed_at = datetime.now(timezone.utc)
+                        repo.update_execution(ex)
+
+                # respect retry limits
+                if task.attempts >= (task.max_attempts or self.config.default_max_attempts):
+                    task.status = TaskStatus.FAILED
+                    task.error = "worker stale: retry limit reached"
+                    task.updated_at = datetime.now(timezone.utc)
+                    repo.update_task(task)
+                    repo.audit(
+                        "task.failed",
+                        project_id=project.id,
+                        details={"task_id": task.id, "reason": "worker stale, no retries"},
+                    )
+                    continue
+
+                # recover task to pending
+                task.status = TaskStatus.PENDING
+                task.assigned_agent_id = None
+                task.updated_at = datetime.now(timezone.utc)
+                repo.update_task(task)
+                repo.audit(
+                    "task.recovered",
+                    project_id=project.id,
+                    details={"task_id": task.id, "worker": old_worker},
+                )
+
+                # find another eligible agent, excluding stale workers
+                candidates = [
+                    a
+                    for a in self._eligible_agents(task)
+                    if a.id not in stale and a.id != old_worker
+                ]
+                if not candidates:
+                    repo.audit(
+                        "reassignment.failed",
+                        project_id=project.id,
+                        details={"task_id": task.id, "reason": "no eligible agent"},
+                    )
+                    continue
+                new_agent = candidates[0].id
+                try:
+                    self.assign_task(task.id, new_agent)
+                except Exception as e:
+                    repo.audit(
+                        "reassignment.failed",
+                        project_id=project.id,
+                        details={"task_id": task.id, "reason": str(e)},
+                    )
+                    continue
+                repo.audit(
+                    "task.reassigned",
+                    project_id=project.id,
+                    details={"task_id": task.id, "from": old_worker, "to": new_agent},
+                )
+                reassigned.append(task.id)
+        return reassigned
+
+    # aliases for compatibility
+    def reassign_stale_tasks(self, project_id=None, now=None):
+        return self.recover_stale_workers(project_id, now)
+
+    def reassign_stale_task(self, project_id=None, now=None):
+        return self.recover_stale_workers(project_id, now)
+
+    def handle_stale_workers(self, project_id=None, now=None):
+        return self.recover_stale_workers(project_id, now)
+
+    def handle_stale_worker(self, project_id=None, now=None):
+        return self.recover_stale_workers(project_id, now)
+
+    def auto_reassign_stale(self, project_id=None, now=None):
+        return self.recover_stale_workers(project_id, now)
+
+    def recover_stale(self, project_id=None, now=None):
+        return self.recover_stale_workers(project_id, now)
 
     # ---------- History ----------
     def project_history(self, project_id: str) -> Dict[str, Any]:

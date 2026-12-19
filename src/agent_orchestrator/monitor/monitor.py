@@ -15,9 +15,13 @@ class ExecutionMonitor:
     async def watch(self, interval: float = 5.0, stop_event: Optional[asyncio.Event] = None):
         stop_event = stop_event or asyncio.Event()
         while not stop_event.is_set():
-            # recover interrupted
+            # recover interrupted and stale workers
             try:
                 self.orchestrator.recover_interrupted()
+            except Exception:
+                pass
+            try:
+                self.orchestrator.recover_stale_workers()
             except Exception:
                 pass
             await asyncio.sleep(interval)

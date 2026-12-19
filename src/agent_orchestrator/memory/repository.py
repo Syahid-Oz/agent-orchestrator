@@ -555,6 +555,12 @@ class Repository:
         self.s.commit()
         return aid
 
+    def get_task_assignee(self, task_id: str) -> Optional[str]:
+        o = self.s.query(AssignmentORM).filter(AssignmentORM.task_id == task_id).order_by(AssignmentORM.assigned_at.desc()).first()
+        if o is None:
+            return None
+        return o.agent_id
+
     # Audit
     def audit(self, action: str, actor: str = "system", project_id: Optional[str] = None, details: Optional[Dict[str, Any]] = None) -> None:
         o = AuditLogORM(
