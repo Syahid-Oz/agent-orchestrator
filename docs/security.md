@@ -46,6 +46,20 @@ Credentials must never be logged; error messages avoid echoing tokens.
 Permission denials, MCP tool calls, task assignments, and reviews are recorded
 in the audit log.
 
+## Stale Worker Recovery
+
+When a worker stops sending heartbeats it is marked stale. The orchestrator
+then cancels the worker's running executions and reassigns the task to another
+eligible agent.
+
+Cancel on a stale worker is best-effort. The adapter `cancel` call is made
+synchronously and errors are ignored. For an in-process adapter this usually
+stops the work. For a real subprocess (for example a shell command or a
+container), the process may keep running after cancellation, because the
+cancel signal may not reach or stop it. Verify with `docker ps` or the
+process list that no orphaned process remains. A late result from the stale
+worker is ignored once the task's assigned agent has changed.
+
 ## OS-Level Sandbox (Docker)
 
 `security.sandbox.run_sandboxed` runs commands in a short-lived container.
