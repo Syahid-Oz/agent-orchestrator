@@ -1,0 +1,14 @@
+{
+  "database_url": "sqlite:///./orchestrator.db",
+  "max_concurrent_tasks": 4,
+  "default_task_timeout": 300,
+  "default_max_attempts": 3,
+  "retry_backoff_base": 2.0,
+  "stale_worker_seconds": 120,
+  "git_enabled": true,
+  "review_required_default": true,
+  "agents": {
+    "echo1": {"enabled": true, "priority": 10, "max_concurrent": 2},
+    "shell1": {"enabled": true, "priority": 5, "max_concurrent": 1}
+  }
+}

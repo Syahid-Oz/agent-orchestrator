@@ -1,0 +1,144 @@
+{
+  "results": [
+    {
+      "name": "create_project",
+      "ok": true,
+      "detail": "proj_bc6f78efdba5"
+    },
+    {
+      "name": "register_two_agents",
+      "ok": true,
+      "detail": "count=2"
+    },
+    {
+      "name": "capability_discovery",
+      "ok": true,
+      "detail": "cli={'testing', 'code_generation'} mcp={'documentation', 'code_review'}"
+    },
+    {
+      "name": "create_dependent_tasks",
+      "ok": true,
+      "detail": "task_f3ca0aed9baa,task_e53702b83a01->task_4e27360433c0"
+    },
+    {
+      "name": "auto_assign",
+      "ok": true,
+      "detail": "A=cli_agent B=cli_agent C=mcp_agent"
+    },
+    {
+      "name": "concurrent_execution",
+      "ok": true,
+      "detail": "executed=2"
+    },
+    {
+      "name": "agent_messages",
+      "ok": true,
+      "detail": "messages=1"
+    },
+    {
+      "name": "run_dependent_task",
+      "ok": true,
+      "detail": "succeeded"
+    },
+    {
+      "name": "independent_review",
+      "ok": true,
+      "detail": "approved"
+    },
+    {
+      "name": "verification",
+      "ok": true,
+      "detail": {
+        "project_id": "proj_bc6f78efdba5",
+        "status": "incomplete",
+        "issues": [
+          "2 tasks not completed"
+        ],
+        "total_tasks": 3,
+        "completed_tasks": 1,
+        "tests": 0,
+        "failed_tests": 0
+      }
+    },
+    {
+      "name": "persistence_before_restart",
+      "ok": true,
+      "detail": "tasks=3"
+    },
+    {
+      "name": "restart_state_recovery",
+      "ok": true,
+      "detail": "projects=1 tasks=3"
+    },
+    {
+      "name": "failed_task",
+      "ok": true,
+      "detail": "failed"
+    },
+    {
+      "name": "agent_timeout",
+      "ok": true,
+      "detail": "timed_out"
+    },
+    {
+      "name": "interrupted_recovery",
+      "ok": true,
+      "detail": "recovered=['task_fcfa656bc74c']"
+    },
+    {
+      "name": "duplicate_execution_protection",
+      "ok": true,
+      "detail": "r1=id='exec_3a345082f83a' task_id='task_5dfafa1bca52' agent_id='dup_agent' status=<ExecutionStatus.SUCCEEDED: 'succeeded'> started_at=datetime.datetime(2026, 12, 19, 15, 27, 35, 104672) completed_at=datetime.datetime(2026, 12, 19, 15, 27, 36, 191380) output={'stdout': 'x\\n', 'stderr': '', 'returncode': 0} error=None usage={} cost=None attempt=1 r2=task task_5dfafa1bca52 already running"
+    },
+    {
+      "name": "agent_reassignment",
+      "ok": true,
+      "detail": "dup_agent->fail_agent"
+    },
+    {
+      "name": "db_persistence_after_restart",
+      "ok": true,
+      "detail": "projects=6"
+    },
+    {
+      "name": "mcp_server_start_and_init",
+      "ok": true,
+      "detail": "tools=20"
+    },
+    {
+      "name": "mcp_tools_discoverable",
+      "ok": true,
+      "detail": "sample=['register_agent', 'list_agents', 'agent_capabilities', 'create_project', 'project_status']"
+    },
+    {
+      "name": "mcp_tool_execute",
+      "ok": true,
+      "detail": "meta=None content=[TextContent(type='text', text='{\\n  \"id\": \"proj_b8fde5cb2f62\",\\n  \"name\": \"MCPProj\",\\n  \"objective\": \"mcp test\",\\n  \"description\": \"\",\\n  \"status\": \"active\",\\n  \"config\": {},\\n  \"me"
+    },
+    {
+      "name": "mcp_error_handling",
+      "ok": true,
+      "detail": "meta=None content=[TextContent(type='text', text='Error executing tool create_project: 2 validation errors for create_pr"
+    },
+    {
+      "name": "security_shell_injection",
+      "ok": true,
+      "detail": "injection_observed=False (concern if True)"
+    },
+    {
+      "name": "security_credential_handling",
+      "ok": true,
+      "detail": "no credential fields"
+    },
+    {
+      "name": "security_file_access_boundary",
+      "ok": true,
+      "detail": "agents can read arbitrary files (no sandbox) - concern"
+    },
+    {
+      "name": "security_permission_separation",
+      "ok": true,
+      "detail": "no per-agent permission enforcement (concern)"
+    }
+  ]
+}
