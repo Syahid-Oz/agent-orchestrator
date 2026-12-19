@@ -180,6 +180,11 @@ class Orchestrator:
             except Exception:
                 pass
         self.permissions.grant(adapter.agent_id, perm_objs, allowed_paths=info.allowed_paths, allowed_commands=info.allowed_commands)
+        # propagate permissions to adapter (for sandbox mount decisions etc.)
+        if hasattr(adapter, "permissions"):
+            adapter.permissions = set(info.permissions)
+        if hasattr(adapter, "granted_permissions"):
+            adapter.granted_permissions = set(info.permissions)
         self._repo().audit("agent.registered", details={"agent_id": adapter.agent_id, "permissions": sorted(info.permissions)})
         return info
 

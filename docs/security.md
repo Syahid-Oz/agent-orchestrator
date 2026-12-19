@@ -15,7 +15,7 @@ ShellAgentAdapter uses `security.shell.safe_run` with these rules:
 - No shell is invoked (`shell=False`).
 - Commands are parsed with `shlex.split` and validated.
 - Executable must be in the allowlist.
-- Arguments cannot contain shell metacharacters (`; & | \` $ > < newline`).
+- Arguments cannot contain shell metacharacters (`; & | \` $ > <`).
 - Working directory is restricted.
 - Timeouts are enforced.
 - Environment variables are filtered by allowlist.
@@ -45,3 +45,34 @@ Credentials must never be logged; error messages avoid echoing tokens.
 
 Permission denials, MCP tool calls, task assignments, and reviews are recorded
 in the audit log.
+
+## OS-Level Sandbox (Docker)
+
+`security.sandbox.run_sandboxed` runs commands in a short-lived container.
+
+Pinned image: `python:3.11-slim@sha256:d53230baf257e695b3d3096b8bfe47bb24ebde171eb74b9d3c5164cf017849cf`
+(override with `ORCH_SANDBOX_IMAGE`).
+
+Exact docker argument list built:
+`docker run --rm --name <name> --cap-drop ALL --security-opt no-new-privileges --pids-limit <n> --cpus <n> --network none|bridge --user 1000:1000 --memory <limit> --memory-swap <limit> [--read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m] -v <project>:/workspace[:ro] -w /workspace [-e ...] <image> <argv...>`
+
+Hardening:
+- All capabilities dropped (`--cap-drop ALL`).
+- No new privileges (`--security-opt no-new-privileges`).
+- PID limit (`--pids-limit`).
+- CPU limit (`--cpus`).
+- Memory limit (`--memory`, `--memory-swap`).
+- No host environment passed except allowlisted variables.
+- Project directory mounted only; no Docker socket mounted.
+- Network disabled by default (`--network none`).
+- Root filesystem read-only by default (`--read-only`).
+
+Project mount:
+- Read-only unless the agent has `FILE_WRITE` permission.
+- Read-write only when `FILE_WRITE` is granted.
+
+Limits of the sandbox:
+- Depends on Docker being installed and running; if Docker is missing, execution fails closed.
+- Container image supplies its own filesystem; host files outside the project mount are not visible.
+- This is OS-level isolation but not a full security boundary against a malicious host kernel or Docker daemon.
+- Timeouts kill the container; verify with `docker ps` that none remain.

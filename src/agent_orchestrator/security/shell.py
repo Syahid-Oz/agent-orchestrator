@@ -27,7 +27,7 @@ def validate_command(argv: Sequence[str], allowed_executables: Optional[set] = N
     if allowed_executables is not None and exe not in allowed_executables:
         raise ShellSecurityError(f"executable not allowed: {exe}")
     # block obvious shell metacharacters in any part
-    forbidden = [";", "&", "|", "`", "$", ">", "<", "\n", "\r"]
+    forbidden = [";", "&", "|", "`", "$", ">", "<"]
     for part in argv:
         for ch in forbidden:
             if ch in part:

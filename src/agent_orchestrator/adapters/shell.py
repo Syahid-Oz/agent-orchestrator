@@ -9,6 +9,7 @@ from typing import Any, Dict, Optional, Set
 from ..core.enums import ExecutionStatus
 from ..core.models import Task
 from ..security.shell import safe_run, parse_command_string, ShellSecurityError
+from ..security.sandbox import DEFAULT_IMAGE as _DEFAULT_SANDBOX_IMAGE
 from .base import AgentAdapter
 
 
@@ -23,6 +24,10 @@ class ShellAgentAdapter(AgentAdapter):
         working_dir: Optional[str] = None,
         allowed_executables: Optional[Set[str]] = None,
         env_allowlist: Optional[Set[str]] = None,
+        sandboxed: bool = False,
+        sandbox_image: Optional[str] = None,
+        permissions: Optional[Set[str]] = None,
+        sandbox_project_writable: Optional[bool] = None,
     ):
         super().__init__(agent_id, name, provider="shell", model="shell-1")
         self._caps = capabilities or {"code_generation", "testing", "git"}
@@ -31,6 +36,10 @@ class ShellAgentAdapter(AgentAdapter):
         self.working_dir = working_dir
         self.allowed_executables = allowed_executables if allowed_executables is not None else {"python", "python3", "echo", "git", "ls", "cat", "pwd"}
         self.env_allowlist = env_allowlist
+        self.sandboxed = sandboxed
+        self.sandbox_image = sandbox_image
+        self.permissions = set(permissions or [])
+        self.sandbox_project_writable = sandbox_project_writable
         self._executions: Dict[str, Dict[str, Any]] = {}
 
     @property
@@ -48,14 +57,43 @@ class ShellAgentAdapter(AgentAdapter):
         try:
             argv = parse_command_string(cmd_str)
             cwd = self.working_dir or os.getcwd()
-            res = await asyncio.to_thread(
-                safe_run,
-                argv,
-                cwd=cwd,
-                allowed_executables=self.allowed_executables,
-                timeout=self.timeout,
-                env_allowlist=self.env_allowlist,
-            )
+            if self.sandboxed:
+                from ..security.sandbox import run_sandboxed
+                from ..security.permissions import Permission
+
+                # Determine if project mount should be read-only.
+                if self.sandbox_project_writable is None:
+                    has_write = False
+                    for p in self.permissions:
+                        val = p.value if hasattr(p, "value") else str(p)
+                        if val == Permission.FILE_WRITE.value:
+                            has_write = True
+                            break
+                    project_writable = has_write
+                else:
+                    project_writable = bool(self.sandbox_project_writable)
+                read_only_project = not project_writable
+
+                res = await asyncio.to_thread(
+                    run_sandboxed,
+                    argv,
+                    project_dir=cwd,
+                    image=self.sandbox_image or _DEFAULT_SANDBOX_IMAGE,
+                    network=False,
+                    env_allowlist=self.env_allowlist,
+                    timeout=self.timeout,
+                    read_only_project=read_only_project,
+                    allowed_executables=self.allowed_executables,
+                )
+            else:
+                res = await asyncio.to_thread(
+                    safe_run,
+                    argv,
+                    cwd=cwd,
+                    allowed_executables=self.allowed_executables,
+                    timeout=self.timeout,
+                    env_allowlist=self.env_allowlist,
+                )
             if res["returncode"] == 0:
                 ex.status = ExecutionStatus.SUCCEEDED
                 ex.output = res
