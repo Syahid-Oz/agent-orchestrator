@@ -168,3 +168,68 @@ def test_sandbox_command_includes_hardening_flags(monkeypatch):
     assert "--memory" in cmd
     joined = " ".join(cmd)
     assert "docker.sock" not in joined
+
+
+def test_sandbox_no_docker_sock_mount(monkeypatch):
+    import agent_orchestrator.security.sandbox as sb
+    captured = {}
+
+    def fake_run(cmd, **kwargs):
+        captured["cmd"] = list(cmd)
+        class R:
+            stdout = "ok" + chr(10)
+            stderr = ""
+            returncode = 0
+        return R()
+
+    monkeypatch.setattr(sb.subprocess, "run", fake_run)
+    d = tempfile.mkdtemp()
+    sb.run_sandboxed(["python", "-c", "print('x')"], project_dir=d, timeout=10)
+    cmd = captured["cmd"]
+    joined = " ".join(cmd)
+    assert "docker.sock" not in joined
+    for i, tok in enumerate(cmd):
+        if tok in ("-v", "--volume"):
+            assert "docker.sock" not in cmd[i + 1]
+
+
+def test_sandbox_cap_drop_all_behavioral():
+    d = tempfile.mkdtemp()
+    code = (
+        "lines = open('/proc/self/status').read().splitlines()\n"
+        "bnd = [l for l in lines if l.startswith('CapBnd:')][0].split()[1]\n"
+        "print('CAPBND=' + bnd)\n"
+        "try:\n"
+        "    import os\n"
+        "    os.chown('/tmp', 0, 0)\n"
+        "    print('CHOWN_OK')\n"
+        "except Exception:\n"
+        "    print('CHOWN_FAIL')\n"
+    )
+    res = run_sandboxed(["python", "-c", code], project_dir=d, timeout=60)
+    out = (res["stdout"] or "") + (res["stderr"] or "")
+    assert "CAPBND=0000000000000000" in out
+    assert "CHOWN_OK" not in out
+
+
+def test_sandbox_no_new_privileges_behavioral():
+    d = tempfile.mkdtemp()
+    code = (
+        "lines = open('/proc/self/status').read().splitlines()\n"
+        "nn = [l for l in lines if l.startswith('NoNewPrivs:')][0].split()[1]\n"
+        "print('NONEWPRIVS=' + nn)\n"
+    )
+    res = run_sandboxed(["python", "-c", code], project_dir=d, timeout=60)
+    out = (res["stdout"] or "") + (res["stderr"] or "")
+    assert "NONEWPRIVS=1" in out
+
+
+def test_sandbox_cpus_throttled_behavioral():
+    d = tempfile.mkdtemp()
+    code = (
+        "import os\n"
+        "print('CPUMAX=' + open('/sys/fs/cgroup/cpu.max').read().strip())\n"
+    )
+    res = run_sandboxed(["python", "-c", code], project_dir=d, timeout=60)
+    out = (res["stdout"] or "") + (res["stderr"] or "")
+    assert "CPUMAX=50000 100000" in out
