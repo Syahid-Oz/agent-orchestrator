@@ -7,9 +7,11 @@ from typing import Any, Dict, Optional, Set
 from ..core.enums import ExecutionStatus
 from ..core.models import Task
 from .base import AgentAdapter
+from ..security.permissions import Permission
 
 
 class EchoAgentAdapter(AgentAdapter):
+    required_permissions = {Permission.FILE_WRITE}
     def __init__(
         self,
         agent_id: str,

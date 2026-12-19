@@ -76,3 +76,23 @@ Limits of the sandbox:
 - Container image supplies its own filesystem; host files outside the project mount are not visible.
 - This is OS-level isolation but not a full security boundary against a malicious host kernel or Docker daemon.
 - Timeouts kill the container; verify with `docker ps` that none remain.
+
+## HTTP Adapter
+
+`adapters.http.HttpAgentAdapter` calls a remote HTTP endpoint. It runs in-process,
+not in the Docker sandbox. It does not provide OS-level isolation.
+
+- API keys come from environment variables only (`auth_env_var`). Keys are never
+  stored in the database, logs, audit rows, errors, or task output. A redactor
+  scrubs the secret from all strings.
+- Requires the `NETWORK` permission and an explicit host allowlist.
+- HTTPS only unless `allow_private_targets` (test-only) is set.
+- Private and link-local IP targets are blocked by default.
+- Redirects are not followed.
+- Response bodies are capped at 1 MB.
+- Retries: only on connection errors and HTTP 502/503/504; never on timeout.
+  Default `max_retries=0` to avoid stacking with engine retries. Engine retries
+  are the outer layer; the adapter does not retry on timeout.
+- Cancellation: limited under stdlib urllib; an in-flight request runs to its
+  timeout. Documented limit.
+- Audit rows do not include query strings, request bodies, or response text.

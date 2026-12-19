@@ -288,15 +288,14 @@ class Orchestrator:
         perms = self.permissions.get(agent_id)
         from ..security.permissions import Permission
 
-        # adapter-specific required permission
-        if "Shell" in type(adapter).__name__:
-            required = Permission.TERMINAL_EXECUTE
-        elif "MCP" in type(adapter).__name__:
-            required = Permission.MCP_TOOL
-        else:
-            required = Permission.FILE_WRITE
-        if not perms.has(required):
-            repo.audit("permission.denied", project_id=task.project_id, details={"task_id": task_id, "agent_id": agent_id, "reason": f"missing {required.value}"})
+        # adapter-specific required permissions
+        reqs = getattr(adapter, "required_permissions", None)
+        if not reqs:
+            reqs = {Permission.FILE_WRITE}
+        missing = [p for p in reqs if not perms.has(p)]
+        if missing:
+            req = missing[0]
+            repo.audit("permission.denied", project_id=task.project_id, details={"task_id": task_id, "agent_id": agent_id, "reason": f"missing {req.value}"})
             task.status = TaskStatus.FAILED
             task.error = "permission denied"
             repo.update_task(task)

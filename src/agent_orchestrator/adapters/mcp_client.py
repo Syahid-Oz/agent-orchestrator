@@ -10,9 +10,11 @@ from mcp.client.stdio import stdio_client
 from ..core.enums import ExecutionStatus
 from ..core.models import Task
 from .base import AgentAdapter
+from ..security.permissions import Permission
 
 
 class MCPAgentAdapter(AgentAdapter):
+    required_permissions = {Permission.MCP_TOOL}
     def __init__(
         self,
         agent_id: str,

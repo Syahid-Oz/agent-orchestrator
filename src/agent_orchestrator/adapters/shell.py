@@ -9,11 +9,13 @@ from typing import Any, Dict, Optional, Set
 from ..core.enums import ExecutionStatus
 from ..core.models import Task
 from ..security.shell import safe_run, parse_command_string, ShellSecurityError
+from ..security.permissions import Permission
 from ..security.sandbox import DEFAULT_IMAGE as _DEFAULT_SANDBOX_IMAGE
 from .base import AgentAdapter
 
 
 class ShellAgentAdapter(AgentAdapter):
+    required_permissions = {Permission.TERMINAL_EXECUTE}
     def __init__(
         self,
         agent_id: str,
