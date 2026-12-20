@@ -27,6 +27,9 @@ CODEX = "codex"
 NEEDED_ENV = {"USERPROFILE", "HOME", "APPDATA", "LOCALAPPDATA", "SYSTEMROOT", "TEMP", "TMP", "PATH", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "SSL_CERT_FILE", "CODEX_HOME"}
 DEFAULT_ENV = {"PATH", "LANG", "LC_ALL", "PYTHONPATH", "HOME", "USER", "TMP", "TEMP", "TMPDIR"}
 ENV_ALLOWLIST = DEFAULT_ENV | NEEDED_ENV
+REVIEWER_CLI = os.environ.get("REVIEWER_CLI", "codex").strip().lower()
+OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "qwen3:4b-instruct")
+OLLAMA_ENV = DEFAULT_ENV | {"OLLAMA_HOST", "OLLAMA_MODELS", "OLLAMA_KEEP_ALIVE", "OLLAMA_NUM_PARALLEL"}
 PROMPT_IMPL = (
     "Create a file named slugify.py in the current directory. "
     "It must define a function slugify(text) that lowercases, "
@@ -52,6 +55,17 @@ PROMPT_REVIEW = (
 CMD_IMPL = f"{CODEX} exec --skip-git-repo-check --sandbox danger-full-access {PROMPT_IMPL!r}"
 CMD_TESTS = f"{CODEX} exec --skip-git-repo-check --sandbox danger-full-access {PROMPT_TESTS!r}"
 CMD_REVIEW = f"{CODEX} exec --skip-git-repo-check --sandbox danger-full-access {PROMPT_REVIEW!r}"
+
+if REVIEWER_CLI == "codex":
+    REVIEWER_CMD = CMD_REVIEW
+    REVIEWER_ALLOWED = {CODEX}
+    REVIEWER_ENV = ENV_ALLOWLIST
+elif REVIEWER_CLI == "ollama":
+    REVIEWER_CMD = "python ollama_review.py"
+    REVIEWER_ALLOWED = {"python"}
+    REVIEWER_ENV = OLLAMA_ENV
+else:
+    raise SystemExit(f"unsupported REVIEWER_CLI: {REVIEWER_CLI}")
 
 
 def sha256_file(p):
@@ -85,6 +99,17 @@ def main():
     if os.path.exists(WORK):
         shutil.rmtree(WORK)
     os.makedirs(WORK, exist_ok=True)
+    if REVIEWER_CLI == "ollama":
+        helper = os.path.join(WORK, "ollama_review.py")
+        with open(helper, "w", encoding="utf-8") as f:
+            f.write("import subprocess, sys\n")
+            f.write("code = open('slugify.py').read()\n")
+            f.write("tests = open('tests/test_slugify.py').read()\n")
+            f.write("prompt = 'Review the following files.\\n--- slugify.py ---\\n' + code + '\\n--- tests/test_slugify.py ---\\n' + tests + '\\nOutput exactly one line and nothing else: VERDICT: APPROVE or VERDICT: REJECT: reason.\\n'\n")
+            f.write("r = subprocess.run(['ollama', 'run', '" + OLLAMA_MODEL + "'], input=prompt, capture_output=True, text=True, timeout=280)\n")
+            f.write("sys.stdout.write(r.stdout)\n")
+            f.write("sys.stderr.write(r.stderr)\n")
+            f.write("sys.exit(r.returncode)\n")
     os.chdir(WORK)
 
     print("[UNSANDBOXED] using codex CLI (network/login required)")
@@ -93,8 +118,12 @@ def main():
     cfg = OrchestratorConfig(database_url=db_url)
     orch = Orchestrator(config=cfg, database_url=db_url)
 
-    print("env var NAMES passed to codex:")
+    print("env var NAMES passed to author (codex):")
     for k in sorted(n for n in ENV_ALLOWLIST if n in os.environ):
+        print(f"  {k}")
+    print(f"reviewer CLI: {REVIEWER_CLI}")
+    print("env var NAMES passed to reviewer:")
+    for k in sorted(n for n in REVIEWER_ENV if n in os.environ):
         print(f"  {k}")
 
     agent_a = ShellAgentAdapter(
@@ -121,11 +150,11 @@ def main():
 
     agent_c = ShellAgentAdapter(
         "agent_c",
-        command_template=CMD_REVIEW,
+        command_template=REVIEWER_CMD,
         sandboxed=False,
         working_dir=WORK,
-        allowed_executables={CODEX},
-        env_allowlist=ENV_ALLOWLIST,
+        allowed_executables=REVIEWER_ALLOWED,
+        env_allowlist=REVIEWER_ENV,
         timeout=300,
     )
     orch.register_agent(agent_c, priority=10, permissions={Permission.TERMINAL_EXECUTE, Permission.FILE_READ})
@@ -225,4 +254,3 @@ def main():
 
 if __name__ == "__main__":
     raise SystemExit(main())
-PY
