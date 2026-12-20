@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import secrets
+import time
 from pathlib import Path
+from urllib.parse import urlparse
 from typing import Any, Optional
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from .auth import check_token, extract_token
 from .security import _secret_env_values, redact, security_headers
@@ -22,6 +24,32 @@ def create_app(orch, ui_token: str, csrf_token: Optional[str] = None, allow_remo
     if csrf_token is None:
         csrf_token = secrets.token_urlsafe(32)
     secrets_set = _secret_env_values({ui_token})
+
+    # Simple in-memory rate limiter for /login (per client IP).
+    _failures: dict[str, list[float]] = {}
+    _lock = __import__("threading").Lock()
+
+    def _rate_limited(ip: str) -> bool:
+        now = time.time()
+        with _lock:
+            times = [t for t in _failures.get(ip, []) if now - t < 60]
+            _failures[ip] = times
+            return len(times) >= 5
+
+    def _record_failure(ip: str) -> None:
+        with _lock:
+            _failures.setdefault(ip, []).append(time.time())
+
+    def _origin_ok(request: Request) -> bool:
+        origin = request.headers.get("origin")
+        if not origin:
+            return True
+        try:
+            ohost = (urlparse(origin).hostname or "").lower()
+        except Exception:
+            return False
+        host = (request.headers.get("host") or "").split(":")[0].strip().lower()
+        return ohost == host
 
     app = FastAPI(title="agent-orchestrator ui", docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -42,23 +70,30 @@ def create_app(orch, ui_token: str, csrf_token: Optional[str] = None, allow_remo
             host = (request.headers.get("host") or "").split(":")[0].strip().lower()
             if host not in {"127.0.0.1", "localhost", "[::1]", "::1"}:
                 return JSONResponse({"detail": "invalid host"}, status_code=400, headers=headers)
-        if not check_token(extract_token(request), ui_token):
+        auth_exempt = request.url.path in ("/login", "/logout")
+        authenticated = check_token(extract_token(request), ui_token)
+        if not auth_exempt and not authenticated:
             if request.url.path == "/":
                 return HTMLResponse(_login_page(nonce), status_code=401, headers=headers)
             return JSONResponse({"detail": "unauthorized"}, status_code=401, headers=headers)
         if request.method not in SAFE_METHODS:
-            route_methods = set()
-            for route in app.routes:
-                if getattr(route, "path", None) == request.url.path:
-                    route_methods |= getattr(route, "methods", set()) or set()
-            if request.method in route_methods:
-                if request.headers.get("x-csrf-token") != csrf_token:
+            if request.url.path in ("/login", "/logout"):
+                if not _origin_ok(request):
                     return JSONResponse({"detail": "csrf"}, status_code=403, headers=headers)
+            else:
+                route_methods = set()
+                for route in app.routes:
+                    if getattr(route, "path", None) == request.url.path:
+                        route_methods |= getattr(route, "methods", set()) or set()
+                if request.method in route_methods:
+                    if request.headers.get("x-csrf-token") != csrf_token:
+                        return JSONResponse({"detail": "csrf"}, status_code=403, headers=headers)
         response = await call_next(request)
         for key, value in headers.items():
             response.headers[key] = value
-        # Set HttpOnly SameSite cookie on successful auth
-        response.set_cookie("ao_token", ui_token, httponly=True, samesite="strict", path="/")
+        # Set HttpOnly SameSite cookie on successful auth (not on logout)
+        if authenticated and request.url.path != "/logout":
+            response.set_cookie("ao_token", ui_token, httponly=True, samesite="strict", path="/")
         return response
 
     @app.get("/")
@@ -67,6 +102,38 @@ def create_app(orch, ui_token: str, csrf_token: Optional[str] = None, allow_remo
         template = TEMPLATE.read_text(encoding="utf-8")
         html = template.replace("{{NONCE}}", nonce).replace("{{CSRF}}", csrf_token)
         return HTMLResponse(html)
+
+    @app.post("/login")
+    async def login(request: Request):
+        ip = request.client.host if request.client else "unknown"
+        if _rate_limited(ip):
+            return JSONResponse({"detail": "rate limited"}, status_code=429)
+        content_type = request.headers.get("content-type", "")
+        token = None
+        if "application/json" in content_type:
+            try:
+                data = await request.json()
+                token = (data or {}).get("token")
+            except Exception:
+                token = None
+        else:
+            try:
+                form = await request.form()
+                token = form.get("token")
+            except Exception:
+                token = None
+        if not check_token(token, ui_token):
+            _record_failure(ip)
+            return JSONResponse({"detail": "unauthorized"}, status_code=401)
+        resp = RedirectResponse(url="/", status_code=303)
+        resp.set_cookie("ao_token", ui_token, httponly=True, samesite="strict", path="/")
+        return resp
+
+    @app.post("/logout")
+    async def logout(request: Request):
+        resp = RedirectResponse(url="/", status_code=303)
+        resp.delete_cookie("ao_token", path="/")
+        return resp
 
     @app.get("/api/health")
     async def health():
@@ -174,7 +241,9 @@ def _login_page(nonce: str) -> str:
         "<!doctype html><html><head><meta charset='utf-8'>"
         f"<style nonce='{nonce}'>body{{font-family:sans-serif;margin:2rem}}</style></head>"
         "<body><h1>agent-orchestrator</h1>"
-        "<p>Auth token required. Open this page with ?token=YOUR_TOKEN.</p></body></html>"
+        "<form method='post' action='/login'>"
+        "<label>Token <input type='password' name='token' required></label>"
+        "<button type='submit'>Login</button></form></body></html>"
     )
 
 

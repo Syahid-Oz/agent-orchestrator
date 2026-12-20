@@ -139,6 +139,42 @@ def test_verify_endpoint(client):
     assert "status" in r.json()
 
 
+def test_login_wrong_token(client):
+    r = client.post("/login", json={"token": "wrong"})
+    assert r.status_code == 401
+
+
+def test_login_rate_limit(client):
+    for _ in range(5):
+        r = client.post("/login", json={"token": "wrong"})
+        assert r.status_code == 401
+    r = client.post("/login", json={"token": "wrong"})
+    assert r.status_code == 429
+
+
+def test_query_token_rejected(client):
+    r = client.get("/?token=anything")
+    assert r.status_code == 401
+
+
+def test_login_sets_cookie(client):
+    r = client.post("/login", json={"token": client.token}, follow_redirects=False)
+    assert r.status_code == 303
+    cookie = r.headers.get("set-cookie", "")
+    assert "HttpOnly" in cookie
+    assert "SameSite=strict" in cookie or "samesite=strict" in cookie.lower()
+    assert client.token not in r.text
+    assert client.token not in r.headers.get("location", "")
+
+
+def test_logout_clears_cookie(client):
+    client.post("/login", json={"token": client.token}, follow_redirects=False)
+    r = client.post("/logout", follow_redirects=False)
+    assert r.status_code == 303
+    cookie = r.headers.get("set-cookie", "")
+    assert "ao_token" in cookie
+
+
 def test_host_header_validation(client):
     r = client.get("/api/health", headers={"X-Auth-Token": client.token, "Host": "evil.example"})
     assert r.status_code == 400
@@ -165,3 +201,10 @@ def test_no_write_endpoints(client):
         for method in ("post", "put", "patch", "delete"):
             r = getattr(client, method)(path, headers={"X-Auth-Token": client.token})
             assert r.status_code == 405, (method, path, r.status_code)
+    # only /login and /logout are allowed POST routes
+    for path in ("/login", "/logout"):
+        for method in ("put", "patch", "delete"):
+            r = getattr(client, method)(path, headers={"X-Auth-Token": client.token})
+            assert r.status_code == 405, (method, path, r.status_code)
+        r = client.post(path, headers={"X-Auth-Token": client.token})
+        assert r.status_code != 405, ("post", path, r.status_code)

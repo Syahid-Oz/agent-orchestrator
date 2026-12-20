@@ -39,7 +39,7 @@ if (location.hash) {
 
 function apiUrl(path){ return path; }
 async function api(path){
-  const r = await fetch(path, { headers: { 'X-Auth-Token': TOKEN || '' } });
+  const r = await fetch(path, { credentials: 'same-origin', headers: TOKEN ? { 'X-Auth-Token': TOKEN } : {} });
   if (!r.ok){ throw new Error('HTTP ' + r.status); }
   return r.json();
 }

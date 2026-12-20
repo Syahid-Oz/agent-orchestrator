@@ -36,7 +36,7 @@ def main() -> int:
 
     if not token_provided:
         args.token = secrets.token_urlsafe(32)
-        print(f"agent-orchestrator ui: generated auth token: {args.token}")
+        print(f"agent-orchestrator ui: auth token (shown only at startup): {args.token}")
 
     db_url = args.database_url.strip() or None
 
