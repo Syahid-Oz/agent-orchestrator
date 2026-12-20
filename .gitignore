@@ -1,2 +1,6 @@
 __pycache__/
 *.pyc
+*.db
+.env
+*_work/
+verification_report.json
