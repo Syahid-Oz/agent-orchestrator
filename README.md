@@ -1,5 +1,7 @@
 # Agent Orchestrator
 
+**Alpha.** This project is in early development. APIs and storage schemas may change.
+
 A provider-agnostic autonomous AI agent orchestration platform. Coordinates multiple
 AI agents (pluggable workers) to complete software projects. The orchestrator owns
 project state, task management, execution, persistent memory, recovery, and
@@ -11,7 +13,7 @@ completion verification. AI agents are replaceable execution workers.
   persistent memory, communication, monitor, review, git, MCP, config, logging.
 - Universal agent adapter interface (MCP, CLI, HTTP, SDK, local models, plugins).
 - Two example adapters: `EchoAgentAdapter` and `ShellAgentAdapter`.
-- SQLite persistence (PostgreSQL-ready via SQLAlchemy).
+- SQLite persistence (PostgreSQL via SQLAlchemy and `ORCH_DATABASE_URL`).
 - Async concurrent task execution with dependency ordering.
 - Agent-to-agent messages through the orchestrator.
 - Task review and project verification.
@@ -27,6 +29,8 @@ cd agent-orchestrator
 python -m pip install -e .
 # dev deps
 python -m pip install -e ".[dev]"
+# optional postgres driver
+python -m pip install -e ".[postgres]"
 ```
 
 Dependencies: Python 3.11+, pydantic, pydantic-settings, sqlalchemy, mcp, gitpython, pytest.
@@ -55,6 +59,12 @@ print(orch.verify_project(project.id))
 
 ```bash
 python -m pytest -q
+```
+
+PostgreSQL tests run only when `ORCH_TEST_POSTGRES_URL` is set:
+
+```bash
+ORCH_TEST_POSTGRES_URL="postgresql+psycopg2://user:pass@host:5432/db" python -m pytest -q
 ```
 
 ## MCP server
@@ -91,6 +101,20 @@ See `docs/architecture.md`.
 Subclass `AgentAdapter` and implement `capabilities`, `health_check`, `execute`,
 `get_status`, `get_output`, `cancel`. Register with `orchestrator.register_agent`.
 
+## Known Limitations
+
+- Guards (permissions, file access, shell safety) are application-level. They are
+  not a full OS sandbox.
+- The Docker sandbox shares the host kernel. It is not a complete isolation
+  boundary against a malicious host kernel or Docker daemon.
+- The HTTP adapter was tested only against a mock server.
+- MCP authentication is opt-in for stdio deployments.
+- Postgres tests skip unless `ORCH_TEST_POSTGRES_URL` is set.
+- Cancel on a stale worker is best-effort; a real subprocess may keep running.
+- Real-AI use so far: Codex on one small task, with the reviewer being the same
+  model.
+- This project is not for untrusted agents.
+
 ## License
 
-MIT
+MIT. See `LICENSE`.
