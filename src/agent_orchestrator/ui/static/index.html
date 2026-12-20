@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="csrf-token" content="{{CSRF}}">
+<title>agent-orchestrator dashboard</title>
+<style nonce="{{NONCE}}">
+body{font-family:system-ui,sans-serif;margin:0;background:#f5f6f8;color:#222}
+header{background:#1f2937;color:#fff;padding:12px 16px}
+main{display:grid;grid-template-columns:220px 1fr;gap:16px;padding:16px}
+nav{background:#fff;border-radius:8px;padding:8px}
+nav button{display:block;width:100%;text-align:left;border:none;background:none;padding:8px;cursor:pointer;border-radius:4px}
+nav button:hover{background:#e5e7eb}
+nav button.active{background:#2563eb;color:#fff}
+section{background:#fff;border-radius:8px;padding:16px;min-height:60vh}
+table{border-collapse:collapse;width:100%}
+th,td{border:1px solid #e5e7eb;padding:6px;font-size:13px;vertical-align:top}
+th{background:#f3f4f6}
+pre{background:#111827;color:#e5e7eb;padding:10px;border-radius:6px;overflow:auto;max-height:400px}
+.status{font-weight:600}
+.badge{display:inline-block;padding:2px 6px;border-radius:4px;font-size:12px;background:#e5e7eb}
+</style>
+</head>
+<body>
+<header><h1 style="margin:0;font-size:18px">agent-orchestrator dashboard (read-only)</h1></header>
+<main>
+<nav id="nav"></nav>
+<section id="content"></section>
+</main>
+<script nonce="{{NONCE}}">
+const CSRF = document.querySelector('meta[name="csrf-token"]').content;
+let TOKEN = sessionStorage.getItem('ao_token');
+// Token may be provided in the URL fragment (never sent to the server).
+if (location.hash) {
+  const hp = new URLSearchParams(location.hash.replace(/^#/, ''));
+  if (hp.get('token')) { TOKEN = hp.get('token'); sessionStorage.setItem('ao_token', TOKEN); history.replaceState({}, '', location.pathname); }
+}
+
+function apiUrl(path){ return path; }
+async function api(path){
+  const r = await fetch(path, { headers: { 'X-Auth-Token': TOKEN || '' } });
+  if (!r.ok){ throw new Error('HTTP ' + r.status); }
+  return r.json();
+}
+function el(tag, text, attrs){ const e=document.createElement(tag); if(text!=null) e.textContent=text; if(attrs) for(const k in attrs) e.setAttribute(k, attrs[k]); return e; }
+function clear(n){ while(n.firstChild) n.removeChild(n.firstChild); }
+
+const tabs = ['Projects','Project Detail','Agents','Executions','Reviews','Audit','Stale/Retry','Verify'];
+let currentTab = 'Projects';
+let selectedProject = null;
+const nav = document.getElementById('nav');
+tabs.forEach(t => {
+  const b = el('button', t); b.dataset.tab=t;
+  b.addEventListener('click', () => { currentTab=t; render(); });
+  nav.appendChild(b);
+});
+function setActive(){ nav.querySelectorAll('button').forEach(b=>b.classList.toggle('active', b.dataset.tab===currentTab)); }
+
+const content = document.getElementById('content');
+
+async function render(){
+  setActive();
+  clear(content);
+  try {
+    if (currentTab === 'Projects') await renderProjects();
+    else if (currentTab === 'Project Detail') await renderProjectDetail();
+    else if (currentTab === 'Agents') await renderAgents();
+    else if (currentTab === 'Executions') await renderExecutions();
+    else if (currentTab === 'Reviews') await renderReviews();
+    else if (currentTab === 'Audit') await renderAudit();
+    else if (currentTab === 'Stale/Retry') await renderStale();
+    else if (currentTab === 'Verify') await renderVerify();
+  } catch (e){ content.appendChild(el('p', 'Error: ' + e.message)); }
+}
+
+async function renderProjects(){
+  const projects = await api('/api/projects');
+  const h = el('h2','Projects'); content.appendChild(h);
+  const table = el('table'); const thead=el('thead'); const tr=el('tr');
+  ['ID','Name','Status','Objective'].forEach(x=>tr.appendChild(el('th',x)));
+  thead.appendChild(tr); table.appendChild(thead);
+  const tbody=el('tbody');
+  projects.forEach(p=>{
+    const r=el('tr');
+    r.appendChild(el('td', p.id));
+    r.appendChild(el('td', p.name));
+    r.appendChild(el('td', p.status));
+    r.appendChild(el('td', p.objective));
+    r.addEventListener('click', ()=>{ selectedProject=p.id; currentTab='Project Detail'; render(); });
+    tbody.appendChild(r);
+  });
+  table.appendChild(tbody);
+  content.appendChild(table);
+}
+
+async function renderProjectDetail(){
+  if (!selectedProject){ content.appendChild(el('p','Select a project first.')); return; }
+  const p = await api('/api/projects/' + encodeURIComponent(selectedProject));
+  content.appendChild(el('h2', 'Project: ' + p.name));
+  const info = el('pre', JSON.stringify(p, null, 2)); content.appendChild(info);
+  const tasks = await api('/api/projects/' + encodeURIComponent(selectedProject) + '/tasks');
+  content.appendChild(el('h3','Tasks'));
+  const t = el('table'); const tr=el('tr');
+  ['ID','Title','Status','Attempts','Dependencies'].forEach(x=>tr.appendChild(el('th',x)));
+  t.appendChild(tr);
+  const tb=el('tbody');
+  tasks.forEach(x=>{
+    const r=el('tr');
+    r.appendChild(el('td', x.id));
+    r.appendChild(el('td', x.title));
+    r.appendChild(el('td', x.status));
+    r.appendChild(el('td', (x.attempts||0) + ''));
+    r.appendChild(el('td', (x.dependencies||[]).join(', ')));
+    tb.appendChild(r);
+  });
+  t.appendChild(tb); content.appendChild(t);
+
+  // simple SVG graph
+  const graph = await api('/api/projects/' + encodeURIComponent(selectedProject) + '/task-graph');
+  content.appendChild(el('h3','Task graph'));
+  const svg = document.createElementNS('http://www.w3.org/2000/svg','svg');
+  svg.setAttribute('width','100%'); svg.setAttribute('height','300');
+  // levels
+  const levelOf = {};
+  function level(id){
+    if (levelOf[id]!=null) return levelOf[id];
+    const node = graph.nodes.find(n=>n.id===id);
+    if (!node || !node.dependencies || !node.dependencies.length){ levelOf[id]=0; return 0; }
+    levelOf[id] = 1 + Math.max(...node.dependencies.map(d=>level(d)));
+    return levelOf[id];
+  }
+  graph.nodes.forEach(n=>level(n.id));
+  const levels = {};
+  graph.nodes.forEach(n=>{ const l=level(n.id); (levels[l]=levels[l]||[]).push(n); });
+  const maxLevel = Math.max(0, ...Object.keys(levels).map(Number));
+  const colW = 180, rowH = 60, pad=40;
+  svg.setAttribute('width', (maxLevel+1)*colW + pad);
+  const positions = {};
+  Object.keys(levels).forEach(l=>{
+    levels[l].forEach((n,i)=>{
+      positions[n.id] = { x: Number(l)*colW + 60, y: i*rowH + 40 };
+    });
+  });
+  // edges
+  graph.edges.forEach(e=>{
+    const a=positions[e.source], b=positions[e.target];
+    if (!a||!b) return;
+    const line=document.createElementNS('http://www.w3.org/2000/svg','line');
+    line.setAttribute('x1',a.x); line.setAttribute('y1',a.y);
+    line.setAttribute('x2',b.x); line.setAttribute('y2',b.y);
+    line.setAttribute('stroke','#9ca3af');
+    svg.appendChild(line);
+  });
+  graph.nodes.forEach(n=>{
+    const pos=positions[n.id];
+    const g=document.createElementNS('http://www.w3.org/2000/svg','g');
+    const c=document.createElementNS('http://www.w3.org/2000/svg','circle');
+    c.setAttribute('cx',pos.x); c.setAttribute('cy',pos.y); c.setAttribute('r','18'); c.setAttribute('fill','#2563eb');
+    g.appendChild(c);
+    const text=document.createElementNS('http://www.w3.org/2000/svg','text');
+    text.setAttribute('x',pos.x); text.setAttribute('y',pos.y+4); text.setAttribute('text-anchor','middle');
+    text.setAttribute('fill','#fff'); text.setAttribute('font-size','10');
+    text.textContent = n.id.slice(0,6);
+    g.appendChild(text);
+    svg.appendChild(g);
+  });
+  content.appendChild(svg);
+}
+
+async function renderAgents(){
+  const agents = await api('/api/agents');
+  content.appendChild(el('h2','Agents'));
+  const t=el('table'); const tr=el('tr');
+  ['ID','Name','Provider','Model','Status','Permissions','Allowed paths','Allowed commands'].forEach(x=>tr.appendChild(el('th',x)));
+  t.appendChild(tr);
+  const tb=el('tbody');
+  agents.forEach(a=>{
+    const r=el('tr');
+    r.appendChild(el('td',a.id));
+    r.appendChild(el('td',a.name));
+    r.appendChild(el('td',a.provider));
+    r.appendChild(el('td',a.model));
+    r.appendChild(el('td',a.status));
+    r.appendChild(el('td',(a.permissions||[]).join(', ')));
+    r.appendChild(el('td',(a.allowed_paths||[]).join(', ')));
+    r.appendChild(el('td',(a.allowed_commands||[]).join(', ')));
+    tb.appendChild(r);
+  });
+  t.appendChild(tb); content.appendChild(t);
+}
+
+async function renderExecutions(){
+  const items = await api('/api/executions');
+  content.appendChild(el('h2','Executions'));
+  items.forEach(e=>{
+    const box=el('div');
+    box.appendChild(el('h3', e.id + ' (' + e.status + ')'));
+    box.appendChild(el('p', 'task: ' + e.task_id + ' | agent: ' + e.agent_id + ' | attempt: ' + e.attempt));
+    const pre=el('pre', JSON.stringify(e.output, null, 2)); box.appendChild(pre);
+    if (e.error) box.appendChild(el('pre', e.error));
+    content.appendChild(box);
+  });
+}
+
+async function renderReviews(){
+  const items = await api('/api/reviews');
+  content.appendChild(el('h2','Review verdicts'));
+  const t=el('table'); const tr=el('tr');
+  ['ID','Task','Reviewer','Verdict','Comments','Issues'].forEach(x=>tr.appendChild(el('th',x)));
+  t.appendChild(tr);
+  const tb=el('tbody');
+  items.forEach(r=>{
+    const row=el('tr');
+    row.appendChild(el('td',r.id));
+    row.appendChild(el('td',r.task_id));
+    row.appendChild(el('td',r.reviewer_agent_id));
+    row.appendChild(el('td',r.verdict));
+    row.appendChild(el('td',r.comments));
+    row.appendChild(el('td',(r.issues||[]).join(', ')));
+    tb.appendChild(row);
+  });
+  t.appendChild(tb); content.appendChild(t);
+}
+
+async function renderAudit(){
+  const pid = selectedProject || '';
+  const items = await api('/api/audit' + (pid ? '?project_id=' + encodeURIComponent(pid) : ''));
+  content.appendChild(el('h2','Audit log'));
+  const t=el('table'); const tr=el('tr');
+  ['ID','Project','Actor','Action','Details','Created'].forEach(x=>tr.appendChild(el('th',x)));
+  t.appendChild(tr);
+  const tb=el('tbody');
+  items.forEach(a=>{
+    const row=el('tr');
+    row.appendChild(el('td',a.id));
+    row.appendChild(el('td',a.project_id||''));
+    row.appendChild(el('td',a.actor));
+    row.appendChild(el('td',a.action));
+    row.appendChild(el('td',JSON.stringify(a.details||{})));
+    row.appendChild(el('td',a.created_at||''));
+    tb.appendChild(row);
+  });
+  t.appendChild(tb); content.appendChild(t);
+}
+
+async function renderStale(){
+  const data = await api('/api/stale');
+  content.appendChild(el('h2','Stale workers'));
+  content.appendChild(el('pre', JSON.stringify(data.stale_workers, null, 2)));
+  content.appendChild(el('h3','Retry state'));
+  const t=el('table'); const tr=el('tr');
+  ['Project','Task','Status','Attempts','Max'].forEach(x=>tr.appendChild(el('th',x)));
+  t.appendChild(tr);
+  const tb=el('tbody');
+  (data.retry_tasks||[]).forEach(x=>{
+    const r=el('tr');
+    r.appendChild(el('td',x.project_id));
+    r.appendChild(el('td',x.task_id));
+    r.appendChild(el('td',x.status));
+    r.appendChild(el('td',x.attempts));
+    r.appendChild(el('td',x.max_attempts));
+    tb.appendChild(r);
+  });
+  t.appendChild(tb); content.appendChild(t);
+}
+
+async function renderVerify(){
+  if (!selectedProject){ content.appendChild(el('p','Select a project first.')); return; }
+  const data = await api('/api/projects/' + encodeURIComponent(selectedProject) + '/verify');
+  content.appendChild(el('h2','Verify project'));
+  content.appendChild(el('pre', JSON.stringify(data, null, 2)));
+}
+
+render();
+</script>
+</body>
+</html>
