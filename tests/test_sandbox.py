@@ -150,7 +150,8 @@ def test_sandbox_command_includes_hardening_flags(monkeypatch):
     captured = {}
 
     def fake_run(cmd, **kwargs):
-        captured["cmd"] = list(cmd)
+        if "run" in cmd:
+            captured["cmd"] = list(cmd)
         class R:
             stdout = "ok" + chr(10)
             stderr = ""
@@ -175,7 +176,8 @@ def test_sandbox_no_docker_sock_mount(monkeypatch):
     captured = {}
 
     def fake_run(cmd, **kwargs):
-        captured["cmd"] = list(cmd)
+        if "run" in cmd:
+            captured["cmd"] = list(cmd)
         class R:
             stdout = "ok" + chr(10)
             stderr = ""

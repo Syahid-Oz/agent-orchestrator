@@ -112,11 +112,12 @@ def run_sandboxed(
             subprocess.run(["docker", "kill", name], capture_output=True, timeout=10)
         except Exception:
             pass
+        raise TimeoutError(f"command timed out after {timeout}s")
+    finally:
         try:
             subprocess.run(["docker", "rm", "-f", name], capture_output=True, timeout=10)
         except Exception:
             pass
-        raise TimeoutError(f"command timed out after {timeout}s")
 
     stdout = proc.stdout or ""
     stderr = proc.stderr or ""

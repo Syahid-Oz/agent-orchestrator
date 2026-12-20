@@ -158,3 +158,73 @@ def test_pg_concurrent_claim_no_duplicate():
     assert len(o1._repo().list_executions(t.id)) == 1
     o1.engine.dispose()
     o2.engine.dispose()
+
+
+@pytest.mark.skipif(_SKIP, reason=_SKIP_REASON or "postgres unavailable")
+def test_pg_multiproc_claim_no_duplicate():
+    import subprocess
+    import sys
+    from agent_orchestrator.config.settings import OrchestratorConfig
+    from agent_orchestrator.core.engine import Orchestrator
+    from agent_orchestrator.adapters.echo import EchoAgentAdapter
+    from agent_orchestrator.core.models import TaskSpec
+    from sqlalchemy import create_engine, text
+
+    url = _REASON_OR_URL
+    eng = create_engine(url)
+    with eng.begin() as conn:
+        conn.execute(text("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()"))
+        conn.execute(text("DROP SCHEMA IF EXISTS public CASCADE"))
+        conn.execute(text("CREATE SCHEMA public"))
+    eng.dispose()
+
+    o = Orchestrator(config=OrchestratorConfig(database_url=url), database_url=url)
+    a = EchoAgentAdapter("a", capabilities={"code_generation"}, delay=0.5)
+    o.register_agent(a, priority=10, permissions={"file_write"})
+    p = o.create_project("P", "obj")
+    t = o.create_task(p.id, TaskSpec(title="T", required_capabilities={"code_generation"}, review_required=False))
+    o.assign_task(t.id, "a")
+    o.engine.dispose()
+
+    env = dict(os.environ)
+    env["ORCH_DATABASE_URL"] = url
+    env["ORCH_TASK_ID"] = t.id
+    env["PYTHONPATH"] = os.path.join(os.path.dirname(__file__), "..", "src") + os.pathsep + env.get("PYTHONPATH", "")
+
+    worker = os.path.join(os.path.dirname(__file__), "_mp_worker.py")
+    procs = [subprocess.Popen([sys.executable, worker], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) for _ in range(2)]
+    outs = [p.communicate(timeout=60) for p in procs]
+
+    results = []
+    for stdout, stderr in outs:
+        text_out = stdout.decode().strip()
+        results.append(text_out)
+    succ = sum(1 for r in results if r.startswith("RESULT:succeeded"))
+    dup = sum(1 for r in results if r.startswith("ERROR:DuplicateExecutionError"))
+    assert succ == 1, results
+    assert dup == 1, results
+
+    o2 = Orchestrator(config=OrchestratorConfig(database_url=url), database_url=url)
+    assert len(o2._repo().list_executions(t.id)) == 1
+    o2.engine.dispose()
+
+
+@pytest.mark.skipif(_SKIP, reason=_SKIP_REASON or "postgres unavailable")
+def test_pg_datetime_tz_aware_roundtrip():
+    from agent_orchestrator.config.settings import OrchestratorConfig
+    from agent_orchestrator.core.engine import Orchestrator
+    from sqlalchemy import create_engine, text
+
+    url = _REASON_OR_URL
+    eng = create_engine(url)
+    with eng.begin() as conn:
+        conn.execute(text("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()"))
+        conn.execute(text("DROP SCHEMA IF EXISTS public CASCADE"))
+        conn.execute(text("CREATE SCHEMA public"))
+    eng.dispose()
+
+    o = Orchestrator(config=OrchestratorConfig(database_url=url), database_url=url)
+    p = o.create_project("P", "obj")
+    got = o.get_project(p.id)
+    assert got.created_at.tzinfo is not None
+    o.engine.dispose()
