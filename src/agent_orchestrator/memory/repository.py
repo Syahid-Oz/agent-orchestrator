@@ -6,6 +6,7 @@ import uuid
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
+from sqlalchemy import update as sa_update
 from sqlalchemy.orm import Session
 
 from ..core.enums import TaskStatus
@@ -214,6 +215,16 @@ class Repository:
         o.started_at = task.started_at
         o.completed_at = task.completed_at
         self.s.commit()
+
+    def claim_task(self, tid: str) -> bool:
+        """Atomically claim a task for execution. Returns True if claimed."""
+        stmt = sa_update(TaskORM).where(
+            TaskORM.id == tid,
+            TaskORM.status != "running",
+        ).values(status="running")
+        res = self.s.execute(stmt)
+        self.s.commit()
+        return (res.rowcount or 0) > 0
 
     def delete_task(self, tid: str) -> None:
         o = self.s.get(TaskORM, tid)

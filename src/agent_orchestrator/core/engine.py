@@ -281,9 +281,12 @@ class Orchestrator:
         if adapter is None:
             raise AgentNotFoundError(agent_id)
 
-        # duplicate execution protection
+        # atomic claim across workers/processes
+        if not repo.claim_task(task_id):
+            raise DuplicateExecutionError(f"task {task_id} already running")
+        # duplicate execution protection (in-process fallback)
         running_execs = [e for e in repo.list_executions(task_id) if e.status in (ExecutionStatus.QUEUED, ExecutionStatus.RUNNING)]
-        if running_execs:
+        if len(running_execs) > 1:
             raise DuplicateExecutionError(f"task {task_id} already running")
 
         # cancellation check
