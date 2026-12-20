@@ -114,6 +114,7 @@ Subclass `AgentAdapter` and implement `capabilities`, `health_check`, `execute`,
 - Real-AI use so far: Codex on one small task, with the reviewer being the same
   model.
 - This project is not for untrusted agents.
+- The web UI is read-only, local-only, and redacts secrets on a best-effort basis; the auth token is shown once at startup.
 
 ## License
 
